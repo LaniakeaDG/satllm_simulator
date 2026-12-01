@@ -1,0 +1,2485 @@
+{
+  "local": {
+    "request_id": "r1",
+    "strategy": "local",
+    "tasks": [
+      {
+        "task_id": "r1:local:prefill",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 2
+      },
+      {
+        "task_id": "r1:local:decode_step_1",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 2
+      }
+    ],
+    "depends_on": {
+      "r1:local:prefill": [],
+      "r1:local:decode_step_1": [
+        "r1:local:prefill"
+      ]
+    }
+  },
+  "pd": {
+    "request_id": "r1",
+    "strategy": "pd",
+    "tasks": [
+      {
+        "task_id": "r1:pd:prefill",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 2
+      },
+      {
+        "task_id": "r1:pd:kv_transfer_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "kv",
+        "src": 4,
+        "dst": 6,
+        "data_size": 104
+      },
+      {
+        "task_id": "r1:pd:kv_transfer_hop_2",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "kv",
+        "src": 6,
+        "dst": 9,
+        "data_size": 104
+      },
+      {
+        "task_id": "r1:pd:decode_step_1",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 2
+      }
+    ],
+    "depends_on": {
+      "r1:pd:prefill": [],
+      "r1:pd:kv_transfer_hop_1": [
+        "r1:pd:prefill"
+      ],
+      "r1:pd:kv_transfer_hop_2": [
+        "r1:pd:kv_transfer_hop_1"
+      ],
+      "r1:pd:decode_step_1": [
+        "r1:pd:kv_transfer_hop_2"
+      ]
+    }
+  },
+  "pp": {
+    "request_id": "r1",
+    "strategy": "pp",
+    "tasks": [
+      {
+        "task_id": "r1:prefill_0",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 1
+      },
+      {
+        "task_id": "r1:activation_transfer_0_1_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 6,
+        "data_size": 48
+      },
+      {
+        "task_id": "r1:activation_transfer_0_1_hop_2",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 6,
+        "dst": 9,
+        "data_size": 48
+      },
+      {
+        "task_id": "r1:prefill_1",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "prefill",
+        "node_id": 9,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "start_layer": 1,
+        "end_layer": 2
+      },
+      {
+        "task_id": "r1:decode_step_1_token_transfer_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 9,
+        "dst": 6,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:decode_step_1_token_transfer_hop_2",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 6,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:decode_step_1_stage_0",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "start_layer": 0,
+        "end_layer": 1
+      },
+      {
+        "task_id": "r1:decode_step_1_activation_transfer_0_1_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 6,
+        "data_size": 16
+      },
+      {
+        "task_id": "r1:decode_step_1_activation_transfer_0_1_hop_2",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 6,
+        "dst": 9,
+        "data_size": 16
+      },
+      {
+        "task_id": "r1:decode_step_1_stage_1",
+        "request_id": "r1",
+        "task_type": "layer_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "start_layer": 1,
+        "end_layer": 2
+      }
+    ],
+    "depends_on": {
+      "r1:prefill_0": [],
+      "r1:activation_transfer_0_1_hop_1": [
+        "r1:prefill_0"
+      ],
+      "r1:activation_transfer_0_1_hop_2": [
+        "r1:activation_transfer_0_1_hop_1"
+      ],
+      "r1:prefill_1": [
+        "r1:activation_transfer_0_1_hop_2"
+      ],
+      "r1:decode_step_1_token_transfer_hop_1": [
+        "r1:prefill_1"
+      ],
+      "r1:decode_step_1_token_transfer_hop_2": [
+        "r1:decode_step_1_token_transfer_hop_1"
+      ],
+      "r1:decode_step_1_stage_0": [
+        "r1:decode_step_1_token_transfer_hop_2"
+      ],
+      "r1:decode_step_1_activation_transfer_0_1_hop_1": [
+        "r1:decode_step_1_stage_0"
+      ],
+      "r1:decode_step_1_activation_transfer_0_1_hop_2": [
+        "r1:decode_step_1_activation_transfer_0_1_hop_1"
+      ],
+      "r1:decode_step_1_stage_1": [
+        "r1:decode_step_1_activation_transfer_0_1_hop_2"
+      ]
+    }
+  },
+  "tp": {
+    "request_id": "r1",
+    "strategy": "tp",
+    "tasks": [
+      {
+        "task_id": "r1:tp_prefill_broadcast_to_5",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "token",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3,
+        "phase": "prefill",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_broadcast_to_5",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 0,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "attention",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "mlp",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 5,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 1
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "node_id": 4,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3,
+        "phase": "decode",
+        "layer_id": 1,
+        "operation": "reduce",
+        "tp_size": 2,
+        "rank": 0
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:tp_decode_step_1_layer_1_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      }
+    ],
+    "depends_on": {
+      "r1:tp_prefill_broadcast_to_5": [],
+      "r1:tp_prefill_layer_0_attention_rank_0": [],
+      "r1:tp_prefill_layer_0_attention_rank_1": [
+        "r1:tp_prefill_broadcast_to_5"
+      ],
+      "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_1": [
+        "r1:tp_prefill_layer_0_attention_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_attention_reduce_0_rank_1": [
+        "r1:tp_prefill_layer_0_attention_rank_1",
+        "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_0": [
+        "r1:tp_prefill_layer_0_attention_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_attention_reduce_0_rank_0": [
+        "r1:tp_prefill_layer_0_attention_rank_0",
+        "r1:tp_prefill_layer_0_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_1": [
+        "r1:tp_prefill_layer_0_attention_reduce_0_rank_0",
+        "r1:tp_prefill_layer_0_attention_reduce_0_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_0": [
+        "r1:tp_prefill_layer_0_attention_reduce_0_rank_1",
+        "r1:tp_prefill_layer_0_attention_reduce_0_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_mlp_rank_0": [
+        "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_mlp_rank_1": [
+        "r1:tp_prefill_layer_0_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:tp_prefill_layer_0_mlp_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_mlp_reduce_0_rank_1": [
+        "r1:tp_prefill_layer_0_mlp_rank_1",
+        "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:tp_prefill_layer_0_mlp_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_mlp_reduce_0_rank_0": [
+        "r1:tp_prefill_layer_0_mlp_rank_0",
+        "r1:tp_prefill_layer_0_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_1": [
+        "r1:tp_prefill_layer_0_mlp_reduce_0_rank_0",
+        "r1:tp_prefill_layer_0_mlp_reduce_0_rank_1"
+      ],
+      "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_0": [
+        "r1:tp_prefill_layer_0_mlp_reduce_0_rank_1",
+        "r1:tp_prefill_layer_0_mlp_reduce_0_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_attention_rank_0": [
+        "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_attention_rank_1": [
+        "r1:tp_prefill_layer_0_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_1": [
+        "r1:tp_prefill_layer_1_attention_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_attention_reduce_0_rank_1": [
+        "r1:tp_prefill_layer_1_attention_rank_1",
+        "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_0": [
+        "r1:tp_prefill_layer_1_attention_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_attention_reduce_0_rank_0": [
+        "r1:tp_prefill_layer_1_attention_rank_0",
+        "r1:tp_prefill_layer_1_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_1": [
+        "r1:tp_prefill_layer_1_attention_reduce_0_rank_0",
+        "r1:tp_prefill_layer_1_attention_reduce_0_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_0": [
+        "r1:tp_prefill_layer_1_attention_reduce_0_rank_1",
+        "r1:tp_prefill_layer_1_attention_reduce_0_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_mlp_rank_0": [
+        "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_mlp_rank_1": [
+        "r1:tp_prefill_layer_1_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:tp_prefill_layer_1_mlp_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_mlp_reduce_0_rank_1": [
+        "r1:tp_prefill_layer_1_mlp_rank_1",
+        "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:tp_prefill_layer_1_mlp_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_mlp_reduce_0_rank_0": [
+        "r1:tp_prefill_layer_1_mlp_rank_0",
+        "r1:tp_prefill_layer_1_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_1": [
+        "r1:tp_prefill_layer_1_mlp_reduce_0_rank_0",
+        "r1:tp_prefill_layer_1_mlp_reduce_0_rank_1"
+      ],
+      "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_0": [
+        "r1:tp_prefill_layer_1_mlp_reduce_0_rank_1",
+        "r1:tp_prefill_layer_1_mlp_reduce_0_rank_0"
+      ],
+      "r1:tp_decode_step_1_broadcast_to_5": [
+        "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_0",
+        "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_rank_0": [
+        "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_0",
+        "r1:tp_prefill_layer_1_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_rank_1": [
+        "r1:tp_decode_step_1_broadcast_to_5"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_0_attention_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_1": [
+        "r1:tp_decode_step_1_layer_0_attention_rank_1",
+        "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_0_attention_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_0": [
+        "r1:tp_decode_step_1_layer_0_attention_rank_0",
+        "r1:tp_decode_step_1_layer_0_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_0",
+        "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_1",
+        "r1:tp_decode_step_1_layer_0_attention_reduce_0_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_rank_0": [
+        "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_rank_1": [
+        "r1:tp_decode_step_1_layer_0_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_0_mlp_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_1": [
+        "r1:tp_decode_step_1_layer_0_mlp_rank_1",
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_0_mlp_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_0": [
+        "r1:tp_decode_step_1_layer_0_mlp_rank_0",
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_0",
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_1",
+        "r1:tp_decode_step_1_layer_0_mlp_reduce_0_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_rank_0": [
+        "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_rank_1": [
+        "r1:tp_decode_step_1_layer_0_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_1_attention_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_1": [
+        "r1:tp_decode_step_1_layer_1_attention_rank_1",
+        "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_1_attention_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_0": [
+        "r1:tp_decode_step_1_layer_1_attention_rank_0",
+        "r1:tp_decode_step_1_layer_1_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_0",
+        "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_1",
+        "r1:tp_decode_step_1_layer_1_attention_reduce_0_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_rank_0": [
+        "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_rank_1": [
+        "r1:tp_decode_step_1_layer_1_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_1_mlp_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_1": [
+        "r1:tp_decode_step_1_layer_1_mlp_rank_1",
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_1_mlp_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_0": [
+        "r1:tp_decode_step_1_layer_1_mlp_rank_0",
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_all_gather_0_to_rank_1": [
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_0",
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_1"
+      ],
+      "r1:tp_decode_step_1_layer_1_mlp_all_gather_0_to_rank_0": [
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_1",
+        "r1:tp_decode_step_1_layer_1_mlp_reduce_0_rank_0"
+      ]
+    }
+  },
+  "hybrid": {
+    "request_id": "r1",
+    "strategy": "hybrid",
+    "tasks": [
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_token_broadcast_to_5",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "token",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "attention",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "attention",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "mlp",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "mlp",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_activation_transfer_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 6,
+        "data_size": 48
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_activation_transfer",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 6,
+        "dst": 9,
+        "data_size": 48
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_activation_broadcast_to_8",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 48
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "attention",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "attention",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "mlp",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "mlp",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "prefill",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 3,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "prefill",
+        "decode_step": 0,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 24
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_token_transfer_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 9,
+        "dst": 6,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_token_transfer",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 6,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_token_broadcast_to_5",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "token",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "attention",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "attention",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "mlp",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "mlp",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 5,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 4,
+        "layer_id": 0,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 5,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 5,
+        "dst": 4,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_activation_transfer_hop_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 4,
+        "dst": 6,
+        "data_size": 16
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_activation_transfer",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 6,
+        "dst": 9,
+        "data_size": 16
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_activation_broadcast_to_8",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 16
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "attention",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "attention",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "mlp",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "mlp",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_1",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 8,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 1,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_0",
+        "request_id": "r1",
+        "task_type": "operation_compute",
+        "phase": "decode",
+        "node_id": 9,
+        "layer_id": 1,
+        "operation": "reduce",
+        "rank": 0,
+        "tp_size": 2,
+        "batch_size": 1,
+        "input_tokens": 1,
+        "context_tokens": 3
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_all_gather_0_to_rank_1",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 9,
+        "dst": 8,
+        "data_size": 8
+      },
+      {
+        "task_id": "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_all_gather_0_to_rank_0",
+        "request_id": "r1",
+        "task_type": "transfer",
+        "phase": "decode",
+        "decode_step": 1,
+        "data_type": "activation",
+        "src": 8,
+        "dst": 9,
+        "data_size": 8
+      }
+    ],
+    "depends_on": {
+      "r1:hybrid_prefill_stage_0_token_broadcast_to_5": [],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_rank_0": [],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_rank_1": [
+        "r1:hybrid_prefill_stage_0_token_broadcast_to_5"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_rank_1",
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_rank_0",
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_0",
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_1",
+        "r1:hybrid_prefill_stage_0_layer_0_attention_reduce_0_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_1",
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_rank_0",
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_0",
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_1",
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_reduce_0_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_activation_transfer_hop_1": [
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_0",
+        "r1:hybrid_prefill_stage_0_layer_0_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_activation_transfer": [
+        "r1:hybrid_prefill_stage_1_activation_transfer_hop_1"
+      ],
+      "r1:hybrid_prefill_stage_1_activation_broadcast_to_8": [
+        "r1:hybrid_prefill_stage_1_activation_transfer"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_rank_0": [
+        "r1:hybrid_prefill_stage_1_activation_transfer",
+        "r1:hybrid_prefill_stage_1_activation_broadcast_to_8"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_rank_1": [
+        "r1:hybrid_prefill_stage_1_activation_transfer",
+        "r1:hybrid_prefill_stage_1_activation_broadcast_to_8"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_rank_1",
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_rank_0",
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_0",
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_1",
+        "r1:hybrid_prefill_stage_1_layer_1_attention_reduce_0_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_1",
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_rank_0",
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_0",
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_1"
+      ],
+      "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_0": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_1",
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_reduce_0_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_token_transfer_hop_1": [
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_0",
+        "r1:hybrid_prefill_stage_1_layer_1_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_token_transfer": [
+        "r1:hybrid_decode_step_1_stage_0_token_transfer_hop_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_token_broadcast_to_5": [
+        "r1:hybrid_decode_step_1_stage_0_token_transfer"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_token_transfer"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_token_broadcast_to_5"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_1",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_rank_0",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_0",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_1",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_reduce_0_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_1",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_rank_0",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_0",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_1",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_reduce_0_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_activation_transfer_hop_1": [
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_0",
+        "r1:hybrid_decode_step_1_stage_0_layer_0_mlp_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_activation_transfer": [
+        "r1:hybrid_decode_step_1_stage_1_activation_transfer_hop_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_activation_broadcast_to_8": [
+        "r1:hybrid_decode_step_1_stage_1_activation_transfer"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_activation_transfer",
+        "r1:hybrid_decode_step_1_stage_1_activation_broadcast_to_8"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_activation_transfer",
+        "r1:hybrid_decode_step_1_stage_1_activation_broadcast_to_8"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_1",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_rank_0",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_0",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_1",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_reduce_0_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_attention_all_gather_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_1",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_rank_0",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_scatter_0_to_rank_0"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_all_gather_0_to_rank_1": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_0",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_1"
+      ],
+      "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_all_gather_0_to_rank_0": [
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_1",
+        "r1:hybrid_decode_step_1_stage_1_layer_1_mlp_reduce_0_rank_0"
+      ]
+    }
+  }
+}
