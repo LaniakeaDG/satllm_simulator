@@ -228,19 +228,17 @@ Profile 使用本地模型和真实文本产生层输入，分别描述 Chunked 
 
 ## 5. 策略层
 
-**实现进度**：Local、PD、PP、TP 和 Hybrid 已完成第一版单请求规划及统一 Plan 输出。验收覆盖三个任务类型的字段、两个请求分别运行五种策略时的 ID 与可变数据隔离、拓扑顺序、All-Reduce 的多前驱依赖，以及单 Token 输出、单 Stage 和准入失败分支。从项目根目录运行 `python -B -m unittest discover -s tests -v` 可复验。
+五种策略按单请求、固定部署和决策时刻的拓扑生成任务 DAG。列表给出拓扑顺序，`depends_on` 给出直接前驱。任务开始时间、带宽占用和排队等待由执行层决定。
 
-策略层根据请求负载、动态网络拓扑和预设的 LLM Serving 方式，确定请求的部署与执行方案。
+| 策略 | 主要接口 | 规划内容 |
+| --- | --- | --- |
+| Local | `plan_local_request()` | 在指定节点执行全模型 Prefill 和 Decode。 |
+| PD | `select_pd_nodes()`、`plan_pd_request()`、`plan_pd_request_at()` | 指定两端或按来源、跳数和 KV 发送时间选点，交接 Prompt KV 和首个输出 Token。 |
+| PP | `build_pp_stages()`、`build_pp_stages_for_request()`、`plan_pp_prefill()`、`plan_pp_decode()` | 划分连续模型层，逐跳传输 Prompt、段间 Activation 和回传 Token。 |
+| TP | `assess_tp_group()`、`plan_tp_prefill()`、`plan_tp_decode()` | 在固定有序组内执行分片计算、Ring All-Reduce 和 BFS 广播。 |
+| Hybrid | `assess_hybrid_deployment()`、`plan_hybrid_prefill()`、`plan_hybrid_decode()` | 段内运行 TP，段间由根节点多跳交接，再在接收组广播。 |
 
-| 执行方式 | 定义 |
-| --- | --- |
-| 本地推理（Local / Co-located） | Prefill、Decode 在同一节点执行。 |
-| PD 分离（PD Disaggregation） | Prefill、Decode 分配到不同节点，通过传输 KV Cache 衔接。 |
-| 流水线并行（PP） | 模型划分为多个阶段，部署在不同节点并传输中间激活。 |
-| 张量并行（TP） | 模型算子分布到多个节点，通过通信完成协同计算。 |
-| 混合并行（Hybrid） | 组合不同并行方式。 |
-
-策略负责节点选择、模型部署、任务分配、Batch 组织和执行顺序，输出每个时隙计划执行的计算流与传输流（Slot-level Data Flows），不直接计算实际执行耗时。
+字段契约与路由约定见[策略层技术说明](STRATEGY_LAYER.md)。从项目根目录运行 `python -B -m unittest discover -s tests -v` 可复验五种策略及 JSON 示例。本次运行共 134 项通过，失败和错误均为 0。
 
 ### 5.1 单请求 PP 调用流程
 
@@ -265,8 +263,9 @@ nodes = [
 ]
 links = {(3, 42): 2.5, (3, 19): 1.8, (19, 42): 3.0}
 stages = build_pp_stages_for_request(model, nodes, request=request, active_links=links)
-prefill = plan_pp_prefill(request, stages, model)
-decode = plan_pp_decode(request, stages, model)
+routing = dict(active_links=links, bandwidth_bps=8000)  # 合成示例的统一带宽
+prefill = plan_pp_prefill(request, stages, model, **routing)
+decode = plan_pp_decode(request, stages, model, **routing)
 plan = assemble_plan("pp", request, prefill, decode)
 ```
 
@@ -276,18 +275,26 @@ plan = assemble_plan("pp", request, prefill, decode)
 
 五种策略的单请求正式输出均包含 `request_id`、`strategy`、按拓扑顺序排列的 `tasks`，以及记录每项任务直接前驱的 `depends_on`。Local 和 PD 传入一个完整规划，组装时将短 ID 改为 `{request_id}:{strategy}:{原 task_id}`，依赖同步改名。
 
+`strategy.load_request_trace(path)` 读取 JSON 到达记录列表，支持单条和多条记录，保留文件顺序。当前约定的 `RequestArrival` 字段只有唯一的 `request_id` 和有限非负的 `arrival_time_ms`（毫秒）。完整单请求 `Request` 由调用方另行提供，含 `request_id`、`arrival_time`、`input_length`、`output_length`、`service_requirements`，按需提供 `source_sat_id`。两者可按 ID 对应；读取 Trace 不补全请求或转换到达时间。
+
+`Request.arrival_time` 表示相对仿真起点的秒数，与 `decision_time_s` 和链路事件的 `time_s` 共用时间基准。调用方用同一条到达记录组装完整请求时，显式换算 `Request.arrival_time = RequestArrival.arrival_time_ms / 1000.0`。例如，Trace 中的 2500 ms 对应完整请求的 2.5 s；决策时刻仍由调用方单独指定。
+
+`strategy.build_planning_context(request, decision_time_s, link_events_path, model_info=None)` 返回含 `request`、`decision_time_s`、`active_links` 和 `model_info` 的字典。决策时刻由调用方以仿真秒数给出。Model Info 沿用现有字典，省略时为 `None`。Profile 尚无统一的策略层查询接口。每颗卫星暂按一个 GPU 等价计算节点建模；卫星硬件和预算尚无统一输入配置，现有资源参数仍由调用方提供。
+
 ```python
 from strategy import assemble_plan, plan_local_request, plan_pd_request_at
 
-local = assemble_plan("local", request, plan_local_request(request, node_id))
-pd_part = plan_pd_request_at(request, prefill_candidates, decode_candidates,
-                             decision_time_s=now_s, topology_provider=query_links)
-pd = None if pd_part is None else assemble_plan("pd", request, pd_part)
+local = assemble_plan("local", request, plan_local_request(request, node_id, model_info))
+pd_request = request | {"source_sat_id": node_id}
+pd_part = plan_pd_request_at(pd_request, candidate_hops=2,
+                             decision_time_s=now_s, link_events_path=link_events_path,
+                             bandwidth_bps=bandwidth_bps, model_info=model_info)
+pd = None if pd_part is None else assemble_plan("pd", pd_request, pd_part)
 ```
 
-示例中的 `now_s` 是执行层发起本次决策时的仿真秒数，与离线链路的 `time_s` 共用起点。`query_links` 是调用方注入的函数，未来可传入 transmission 的绑定方法。它须返回该时刻完整的有效链路字典，键为严格升序的卫星编号对，值为传播时延（ms）。查询失败应抛出异常；PD 校验快照后按原规则选点。有效快照中没有直连候选对时返回 `None`。已知部署节点的调用方仍可直接使用 `plan_pd_request(request, prefill_node, decode_node)`。
+策略层通过 `strategy.get_topology_snapshot(link_events_path, now_s)` 直接读取离线生成的 `link_events.parquet`，使用同目录 `manifest.yaml` 的 `duration_s` 限定有效区间 `[0, duration_s)`。查询会回放所有 `time_s <= now_s` 的事件，返回该时刻完整的有效链路字典，键为升序卫星编号对，值为最近建链时的传播时延（ms）。PD 的文件入口使用同一查询函数，要求请求含 `source_sat_id`；已有调用方也可通过 `topology_provider(now_s)` 提供完整快照，与文件路径二选一。
 
-PP、TP 和 Hybrid 依次传入 Prefill 和 Decode 规划结果，即使 Decode 没有任务也传入该片段。组装保留原任务 ID，遇到请求 ID 不一致、重复任务或依赖键、依赖不完整或顺序错误时抛出 `ValueError`。五种策略在同一合成请求下的完整输出见 [Plan 示例](examples/strategy_plans.json)。
+PP、TP 和 Hybrid 依次传入 Prefill 和 Decode 规划结果，即使 Decode 没有任务也传入该片段。组装保留原任务 ID，遇到请求 ID 不一致、重复任务或依赖键、依赖不完整或顺序错误时抛出 `ValueError`。合成示例使用 3 个输入 Token、2 个输出 Token、来源节点 4；PD 与 PP 经卫星 6 到达节点 9。五种策略经实际组装的完整输出见 [Plan 示例](examples/strategy_plans.json)。
 
 调用方应使用同一策略、请求参数和部署生成所有片段。片段只携带请求 ID、任务和依赖。组装函数检查图结构，无法据此认证片段来源或 Decode 轮数。例如，将一对有效的 TP 片段标记为 PP，或给需要 Decode 的请求传入结构合法的空 Decode，均可能通过组装。
 
@@ -295,7 +302,7 @@ PP、TP 和 Hybrid 依次传入 Prefill 和 Decode 规划结果，即使 Decode 
 
 | 输入 | 字段及含义 |
 | --- | --- |
-| 请求 | 非空字符串 `request_id`、数值 `arrival_time`、正整数 `input_length` 和 `output_length`、`service_requirements`。输出长度包含 Prefill 产生的首个 Token；当前搜索使用请求长度。 |
+| 请求 | 非空字符串 `request_id`、有限非负的 `arrival_time`（秒）、正整数 `input_length` 和 `output_length`、`service_requirements`。输出长度包含 Prefill 产生的首个 Token；当前搜索使用请求长度。 |
 | 模型与 Profile | `num_hidden_layers` 给出模型层数，`layer_weight_bytes` 为各层权重字节数。`profile_case` 标识选定的测量条件，`layer_latency_ms_by_device` 按设备类型提供该条件下每一层的计算时延（ms）。 |
 | KV 与 Activation | `num_key_value_heads`、`head_dim`、`kv_cache_dtype` 用于 KV 准入；发生 Activation Transfer 时另需 `hidden_size` 和 `activation_dtype`。推理批大小为 1。 |
 | 候选节点 | 唯一的非负整数 `sat_id`，与 Profile 匹配的 `device_type`，独立权重上限 `weight_memory_budget_bytes`，以及扣除其他固定预留后供逐层权重与该请求 KV 共用的 `total_memory_budget_bytes`。 |
@@ -303,9 +310,9 @@ PP、TP 和 Hybrid 依次传入 Prefill 和 Decode 规划结果，即使 Decode 
 
 `build_pp_stages(model_info, candidate_nodes)` 按权重预算和指定 Profile 划分；需要请求 KV 与快照准入时，使用示例中的 `build_pp_stages_for_request()`。两者均最小化最大 Stage 的逐层计算时延之和，同瓶颈时优先较少 Stage。输出均为有序字典列表，字段为 `stage_id, node_id, start_layer, end_layer`。两种任务规划器都可直接消费该列表。非法资源输入抛出 `ValueError`，合法输入无可行完整划分时抛出 `RuntimeError`。
 
-每个阶段返回 `request_id, tasks, depends_on`。计算和传输任务均含 `task_id, request_id, task_type`。计算任务另含 `node_id, start_layer, end_layer, batch_size, input_tokens, context_tokens, num_layers`，其中层区间左闭右开，`num_layers` 保留为 `None`。传输任务另含 `src, dst, data_size`，单位为字节。`depends_on` 将任务 ID 映射到直接前驱 ID 列表，首个 Prefill 对应空列表。Decode 的第一个前驱来自同一请求的 Prefill 计划，因此应传入同一份完整 Stage 划分。
+正式 Plan 使用三种任务。`LayerComputeTask`（`layer_compute`）记录左闭右开的层区间，`OperationComputeTask`（`operation_compute`）记录全局层号、Rank 和 `attention`、`mlp` 或本地 `reduce`。`TransferTask`（`transfer`）记录单跳 `src, dst, data_type, data_size, phase, decode_step`，字节数是该跳的实际负载。
 
-多 Stage 的每对相邻节点都需要直连边。当 `output_length > 1` 时，末节点和首节点还需直连，每轮 Decode 开始前返回一个 Token。单 Stage 只有计算任务。`output_length=1` 时无需返回边，Decode 的任务列表和依赖映射均为空。
+有快照时，PP 在完整卫星网络上规划路径，允许非计算节点中继。每一跳依赖上一跳，接收段等待末跳。有异星来源时先传 Prompt；多段 Decode 每轮先回传 Token。单段省去段间通信。旧调用同时省略快照与带宽时仍支持段间直传；异星 Prompt 输入要求提供快照和带宽。
 
 ### 5.3 字节口径与资源边界
 
@@ -318,15 +325,13 @@ PP、TP 和 Hybrid 依次传入 Prefill 和 Decode 规划结果，即使 Decode 
 
 内存准入仅覆盖已提供的逐层权重和紧凑 KV。Embedding、最终 Norm、LM Head 等未计入逐层权重的驻留内存，以及激活缓冲、算子临时工作区和分配器开销，需要调用方另行核算并预留。传输字节数只描述负载，不能据此推断峰值显存或完成时间。
 
-精确划分搜索的规模随候选卫星数量指数增长。结果适用于给定请求、Profile case 和直连快照；带宽、协议开销、路由、链路后续变化、多请求竞争和执行耗时均在本次规划范围之外。手工截短 Stage 列表时，任务规划器也无法独立识别缺失的尾层，完整覆盖应由划分器保证。
+精确划分搜索的规模随候选卫星数量指数增长。当模型提供 `num_hidden_layers` 时，阶段规划器也核对手工划分是否完整覆盖模型。未提供层数时只检查区间的连续性和合法性。
 
 ### 5.4 固定 TP Group 的单请求规划
 
-`plan_tp_prefill(request, tp_group, model_info)` 和 `plan_tp_decode(request, tp_group, model_info)` 返回 `request_id, tasks, depends_on`。两阶段使用同一请求、同一有序卫星组和同一模型信息。组中至少需要两颗不同的卫星，首节点是 Rank 0。模型须提供正整数 `num_hidden_layers`、`hidden_size`，以及 `activation_dtype`（float16、bfloat16 或 float32）。
+组中至少有两个不同的节点，调用方给出的顺序决定 Rank 和 Ring 邻居。每层 Attention、MLP 后各执行一次 Ring All-Reduce。激活按字节均衡分块，先进行 P−1 轮 Reduce-Scatter，再进行 P−1 轮 All-Gather。每个逻辑发送都在快照上寻路，接收 Rank 用本地 `reduce` 任务归约分块。下一算子等待该 Rank 收齐全部结果。
 
-每层分别对 Attention 和 MLP 做列并行与行并行的局部计算抽象。每一段中，各 Rank 的计算任务共享同一个前置条件，可以并行执行。随后的求和 All-Reduce 等待本段所有 Rank 完成，归约结果再供下一段或下一层使用。每个 All-Reduce 对应一个 `CollectiveTask`，其 `participants` 保留 Rank 顺序，`layer_id` 从 0 起算。`data_size` 记录逻辑张量的字节数，Prefill 为输入长度 × 隐藏维度 × 元素字节数，每轮 Decode 为隐藏维度 × 元素字节数。
-
-Rank 0 负责抽象的 Token Sampling。每轮 Decode 以一次 8 字节 int64 Token 广播开始，`layer_id=None`、`root=tp_group[0]`（卫星编号）。All-Reduce 的 `root=None`。第一轮广播依赖 Prefill 最后一层的 MLP All-Reduce，其余广播依赖上一轮最后一层的 MLP All-Reduce。输出长度为 1 时 Decode 计划为空。
+提供 `source_sat_id` 时，Prefill 从来源经裁剪的 BFS 树广播 Prompt；省略时假定各 Rank 已有输入。每轮 Decode 由 Rank 0 广播一个 8 字节 Token。同一广播共享路径上的链路只发送一次，中继收到负载后才能转发。
 
 ### 5.5 单请求 TP 的部署准入与完整任务计划
 
@@ -339,17 +344,16 @@ assessment = assess_tp_group(request, tp_group, model_info, node_resources,
                              active_links=active_links)
 plan = None
 if assessment["feasible"]:
+    routing = dict(active_links=active_links, bandwidth_bps=bandwidth_bps)
     ranks = assessment["participants"]
-    prefill = plan_tp_prefill(request, ranks, model_info)
-    decode = plan_tp_decode(request, ranks, model_info)
+    prefill = plan_tp_prefill(request, ranks, model_info, **routing)
+    decode = plan_tp_decode(request, ranks, model_info, **routing)
     plan = assemble_plan("tp", request, prefill, decode)
 ```
 
-准入失败时，`plan` 为 `None`，原因在 `assessment["reasons"]` 中。准入成功时，合并后的 `depends_on` 可直接解析首轮 Broadcast 对 Prefill 末层 MLP All-Reduce 的引用。任务列表按拓扑顺序排列，同一段各 Rank 的局部计算可并行开始；每次 All-Reduce 等待该段全部 Rank。若 `output_length=1`，合并结果仅含 Prefill。
+检查 `assessment["reasons"]` 可定位准入失败原因。每轮广播等待上一阶段末层 MLP 的全部最终 All-Gather 接收任务。`output_length=1` 时 Decode 为空。规划所需的模型字段为 `num_hidden_layers, hidden_size, activation_dtype`。
 
-验收用例使用两层、17 个输入 Token、`hidden_size=16` 和 float32 Activation。四颗卫星按 `[42, 3, 19, 7]` 排列，组内链式连通。当 `output_length=3` 时，Prefill 有 20 个任务，两轮 Decode 各有 21 个，合计 62 个。Prefill 和 Decode 的每次 All-Reduce 逻辑负载分别为 1088 和 64 字节；每轮 Decode 开始时由卫星 42 广播一个 8 字节 Token ID。
-
-在 5.4 的模型字段上增加 `model_type`、`num_attention_heads`、`num_key_value_heads`、`head_dim`、`intermediate_size`、`kv_cache_dtype` 和 `weight_tensors`。当前权重清单按项目支持的标准未量化 dense Qwen2/2.5（`qwen2`）和 Qwen3（`qwen3`）参数名核对。TP 准入要求 `hidden_size == num_attention_heads * head_dim`。Query 头、KV 头和 MLP 中间通道须分别能被组大小 P 整除，Query 头数也须能被 KV 头数整除。每个 Rank 参与所有层并保留完整的 head 维度。
+在这些字段上增加 `model_type`、`num_attention_heads`、`num_key_value_heads`、`head_dim`、`intermediate_size`、`kv_cache_dtype` 和 `weight_tensors`。当前权重清单按项目支持的标准未量化 dense Qwen2/2.5（`qwen2`）和 Qwen3（`qwen3`）参数名核对。TP 准入要求 `hidden_size == num_attention_heads * head_dim`。Query 头、KV 头和 MLP 中间通道须分别能被组大小 P 整除，Query 头数也须能被 KV 头数整除。每个 Rank 参与所有层并保留完整的 head 维度。
 
 `weight_tensors` 必须由调用方按实际部署补齐，每项字段如下。例如两 Rank 部署中的一条 Q 投影记录可以是：
 
@@ -366,7 +370,7 @@ if assessment["feasible"]:
 
 `node_resources` 为按卫星编号索引的字典，例如 `{42: {"weight_memory_budget_bytes": 1480, "total_memory_budget_bytes": 1816}, ...}`。每 Rank 的权重总量分别计入本地分片、完整复制参数和层外驻留权重。成功均分 KV 头后，单请求峰值 KV 等于覆盖全部层的紧凑 KV 字节数除以 P，容量沿用 `input_length + output_length - 1`。权重须满足权重预算，权重加 KV 须满足总预算。激活缓冲、集合通信工作区与框架开销由调用方在总预算中预留。
 
-`active_links` 与 PP 使用相同的无向快照格式。准入要求仅由组内成员和成员之间的边构成的图连通，链式连接可行。空快照有效但不连通，缺失或 `None` 属于输入错误。Prefill 的 All-Reduce 与 Decode 的 Broadcast 采用同一连通条件。
+`active_links` 与 PP 使用相同的无向快照格式。准入检查完整网络上所有 Rank 的可达性，有来源时也检查其可达性。非组员可以转发。
 
 返回字典的 `participants` 保留 Rank 顺序，`connected` 表示快照连通性，`feasible` 和 `reasons` 给出整体结论。`ranks` 中逐项含 `rank, node_id, weight_bytes, kv_bytes, weight_fits, total_fits`，以及按层列出的本地 `layer_shard_bytes, layer_replicated_bytes` 和层外 `outside_weight_bytes`。均分条件失败时返回空的 `ranks`；预算不足或拓扑不连通时仍可查看有效的内存明细。缺失或矛盾的输入抛出 `ValueError`。这些结果仅针对声明的部署和快照，不代表整卡实测峰值或通信完成时间。
 
@@ -383,22 +387,13 @@ stages = [
 
 层区间须按序完整覆盖模型，各组的成员互不重叠。组内列表顺序决定本 Stage 的 Rank，首个节点是根。模型和节点预算沿用 5.5 的契约；具名权重清单的驻留字段使用物理卫星 ID 列表 `resident_nodes`。层内张量必须驻留于所属组全体成员；Embedding 驻留于首组全体成员；最终 Norm 和 LM Head 驻留于末组根节点。清单必须完整且与声明的放置一致。内部 TP 投影按本组大小均分，复制权重按整份计费，兼容的共享存储按物理卫星独立去重。
 
-每颗卫星的峰值 KV 等于其 Stage 的完整 KV 字节数除以本组大小。每颗卫星同时检查权重预算和权重加 KV 的合计预算；激活缓冲、Collective 工作区和框架占用由调用方另行预留。快照上需满足每个组内部连通和相邻根直连；多个 Stage 且请求需要 Decode 时，末根还需直连首根。相反方向可以共用一条无向边。
+每颗卫星的峰值 KV 等于其 Stage 的完整 KV 字节数除以本组大小。每颗卫星同时检查权重预算和权重加 KV 的合计预算；激活缓冲、通信工作区和框架占用由调用方另行预留。同一快照须支持段内各 Rank、相邻段根节点以及 Decode 末根回到首根的路径。提供请求来源时还须能将 Prompt 送达首段。
 
-结果含 `feasible, reasons, stages, nodes, required_links`。`stages` 按输入顺序报告 `split_valid` 和 `connected`；`nodes` 按 Stage、Rank 顺序列出权重分片、复制及层外权重、峰值 KV 和两项预算结论。切分不成立的 Stage 不输出节点字节数，其他可核算 Stage 仍给出明细。`required_links` 列出跨组交付的用途（`activation` 或 `token`）、方向和当前直连可用性；组内只报告连通性。缺失快照、清单矛盾或输入结构非法抛出 `ValueError`。合法输入下的切分、预算或连通条件失败通过 `feasible=False` 和具体原因报告。本阶段输出部署评估。
+结果含 `feasible, reasons, stages, nodes, required_links`。`stages` 按输入顺序报告 `split_valid` 和 `connected`；`nodes` 按 Stage、Rank 顺序列出权重分片、复制及层外权重、峰值 KV 和两项预算结论。切分不成立的 Stage 不输出节点字节数，其他可核算 Stage 仍给出明细。`required_links` 按 `activation`、`token` 和可选的 `prompt` 记录端点；`available` 表示可经完整网络到达。缺失快照、清单矛盾或输入结构非法抛出 `ValueError`。合法输入下的切分、预算或连通条件失败通过 `feasible=False` 和具体原因报告。本阶段输出部署评估。
 
 ### 5.7 单请求 Hybrid Prefill
 
-```python
-assessment = assess_hybrid_deployment(request, stages, model_info, node_resources,
-                                      active_links=active_links)
-if assessment["feasible"]:
-    prefill = plan_hybrid_prefill(request, assessment["stages"], model_info)
-```
-
-任务计划包含 `request_id, tasks, depends_on`。首组所有 Rank 从相同输入和本地 Embedding 开始。每个 Stage 只遍历自己的全局层区间，每层按 Attention、MLP 两段计算；各段的 Rank 可并行，随后由一个 All-Reduce 等待该段所有 Rank。Stage 边界依次生成一次根到根 Activation Transfer 和一次接收组 Broadcast，后者的 `root` 为接收根卫星编号，`layer_id` 为发送组末层。接收组的首层 Attention 都等待这个 Broadcast。
-
-组内归约、跨组直传和接收组广播各自记录完整逻辑负载 `input_length × hidden_size × activation 元素字节数`。末组末层的 MLP All-Reduce 是整份计划的完成任务，末组 Rank 0 的采样沿用抽象语义。
+首段从请求来源广播 Prompt，省略来源时假定首段已持有输入。每段只在自身有序 TP Group 内进行算子计算和 Ring 归约。段末 MLP 的全部 All-Gather 完成后，Rank 0 向下一段 Rank 0 逐跳传输完整 Activation，再在接收组广播。接收段的第一层 Attention 等待各 Rank 的激活均到齐。
 
 ### 5.8 单请求 Hybrid 完整调用流程
 
@@ -416,9 +411,10 @@ assessment = assess_hybrid_deployment(request, stages, model_info, node_resource
                                       active_links=active_links)
 plan = None
 if assessment["feasible"]:
+    routing = dict(active_links=active_links, bandwidth_bps=8000)  # 示例带宽，bit/s
     admitted = assessment["stages"]
-    prefill = plan_hybrid_prefill(request, admitted, model_info)
-    decode = plan_hybrid_decode(request, admitted, model_info)
+    prefill = plan_hybrid_prefill(request, admitted, model_info, **routing)
+    decode = plan_hybrid_decode(request, admitted, model_info, **routing)
     plan = assemble_plan("hybrid", request, prefill, decode)
 else:
     print(assessment["reasons"])
@@ -426,11 +422,11 @@ else:
 
 单 Stage 时，Rank 0 本地采样，直接向本组广播 8 字节 Token ID，省去本地 Token Transfer。多 Stage 时，末组 Rank 0 先将 Token ID 传给首组 Rank 0，再由首组 Rank 0 广播。首轮的第一个通信任务依赖 Prefill 末层的 MLP All-Reduce，后续轮次依赖上一轮的末层 MLP All-Reduce。
 
-每轮消费一个 Token，`context_tokens` 为本轮追加前的上下文长度。各 Stage 内的 All-Reduce、各边界的 Activation Transfer 和接收组 Broadcast 均记录一个 Token 的隐藏状态字节数。最后一轮以末层 MLP All-Reduce 结束。`output_length=1` 时只有 Prefill 任务。上述两 Stage 部署通过准入时产生 24 个 Prefill 任务和两轮各 26 个 Decode 任务，共 76 个。完整测试输入见 [Hybrid 集成测试](tests/test_hybrid_integration.py)。
+每轮 Decode 消费一个 Token，段间 Activation 为一个位置的完整隐藏状态，组内 Ring 每跳只传其中一个分块。最后一轮结束于末段各 Rank 的最终 All-Gather。不同路径长度会产生不同数量的任务。[Hybrid 集成测试](tests/test_hybrid_integration.py)
 
 ## 6. 执行仿真层
 
-**实现进度**：节点计算时间仿真和单跳无竞争传输时间模型已完成第一版；统一事件时钟仍为模块骨架。策略层交付单请求任务、逻辑通信负载及依赖关系。计算模块消费当前 `strategy.py` 定义的 `layer_compute` 和 `operation_compute`，传输时间模型消费 `transfer`；`collective` 的执行尚未实现。
+**实现进度**：节点计算时间仿真和单跳无竞争传输时间模型已完成第一版，统一事件调度见 6.3。策略层交付单请求任务、逻辑通信负载及依赖关系。计算模块消费当前 `strategy.py` 定义的 `layer_compute` 和 `operation_compute`，传输时间模型消费 `transfer`。Ring 的本地分块求和采用 `operation="reduce"`。当前计算耗时接口仅接受 `attention` 和 `mlp` 两种局部算子，执行含 Reduce 的 TP 或 Hybrid 图仍需补齐耗时支持。
 
 ### 6.1 链路传输
 
@@ -445,9 +441,9 @@ duration_ms = transfer_time_ms(task, bandwidth_bps=1_000_000_000, delay_ms=2.0)
 
 计算公式为 `duration_ms = 8 * task["data_size"] / bandwidth_bps * 1000 + delay_ms`。带宽单位为 bit/s，传播时延单位为 ms，带宽由调用方显式提供，不来自离线链路事件文件。零字节任务仍按公式计入传播时延。
 
-接口假设策略已将多跳路径拆成独立单跳任务，通过计划级 `depends_on` 表达完整接收后再转发的逐跳依赖；本次未修改策略层或补齐其多跳拆分。调用方负责确认 `src → dst` 链路可用，并提供该链路的带宽和传播时延。每个任务独享给定带宽，不计排队、带宽共享或并发竞争，本次耗时计算使用固定参数。
+策略规划器已将多跳路径拆成独立单跳任务，通过计划级 `depends_on` 表达完整接收后再转发的逐跳依赖。调用方负责确认 `src → dst` 链路可用，并提供该链路的带宽和传播时延。每个任务独享给定带宽，不计排队、带宽共享或并发竞争，本次耗时计算使用固定参数。
 
-当前未接入 Link Trace 回放、统一事件时钟、传输进度和完成事件，也未实现执行期间断链处理、参数变化、Collective 展开或通信能耗；这些功能不由本耗时函数推断。
+当前未接入 Link Trace 回放、统一事件时钟、传输进度和完成事件，也未实现执行期间断链处理、参数变化或通信能耗；这些功能不由本耗时函数推断。
 
 ### 6.2 节点计算
 
@@ -510,7 +506,7 @@ $$
 
 公式分项与任务划分是不同口径：`attention` 计算任务包含输入 Norm、QKV 投影、RoPE、核心 Attention 和输出投影；`mlp` 计算任务包含后 Attention Norm、MLP 投影与激活及一次 `add`。`layer_compute` 的任务时延为上述单层纯计算时延乘以 `end_layer - start_layer`。
 
-保持计算与通信分离：TP Collective 由独立通信任务表示，不计入上述公式。公式不包含 KV Cache 保存项；原 Profile 的 KV Cache Save 缺少实测目标，仅有补零兼容模型，不纳入求和。这不影响 Decode Attention 使用已有 KV 长度作为预测特征，Decode 计算以历史 KV 已在执行节点就位为前提。
+保持计算与通信分离：TP 的环上发送和广播逐跳计入传输任务；分块求和是独立的本地算子，当前没有独立的 Reduce Profile。公式不包含 KV Cache 保存项；原 Profile 的 KV Cache Save 缺少实测目标，仅有补零兼容模型，不纳入求和。这不影响 Decode Attention 使用已有 KV 长度作为预测特征，Decode 计算以历史 KV 已在执行节点就位为前提。
 
 本阶段只计算 GPU 组件时延和节点排队：不包含 Embedding、最终 Norm/LM Head、采样、CPU 开销、通信、功率、能耗、KV 内存、抢占或并发 Kernel。组件预测值相加是单层估计，不是校准后的端到端时延。
 
@@ -646,7 +642,7 @@ run_simulation.py → execution/inputs.json
 当前请求到达格式、输入配置、计算 FIFO、同刻事件顺序、带宽均分及断链重传规则已确定，见 6.3。后续仍需明确：
 
 - 正式请求 trace 的来源、负载规模与生成方法；
-- 策略层多跳路由、逐跳任务拆分及在线重规划规则；
+- 链路变化时在途任务和部署的在线重规划规则；
 - 其他模型/设备的扩展 Profile，以及域外预测的校准或替代方法；
 - 动态 Batch、KV Cache 生命周期与内存准入规则；
 - 功率、能耗、电池和 SOC 模型；
