@@ -1,6 +1,8 @@
 """卫星 LLM Serving 的任务计划。"""
 
+from collections import deque
 from collections.abc import Callable, Sequence
+import json
 from copy import deepcopy
 from fractions import Fraction
 from functools import cache, lru_cache
@@ -21,10 +23,39 @@ class _RequestSource(TypedDict, total=False):
 
 class Request(_RequestSource):
     request_id: str
-    arrival_time: float
+    arrival_time: float  # 相对仿真起点的秒数
     input_length: int
     output_length: int
     service_requirements: object
+
+
+class RequestArrival(TypedDict):
+    request_id: str
+    arrival_time_ms: float
+
+
+class PlanningContext(TypedDict):
+    request: Request
+    decision_time_s: float
+    active_links: dict[tuple[int, int], float]
+    model_info: dict | None
+
+
+def load_request_trace(path) -> list[RequestArrival]:
+    """读取到达记录，保留文件顺序以及毫秒单位。"""
+    arrivals = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(arrivals, list):
+        raise ValueError("Request Trace 顶层必须是 JSON 列表")
+    seen = set()
+    for arrival in arrivals:
+        if not isinstance(arrival, dict):
+            raise ValueError("每条到达记录必须是 JSON 对象")
+        rid = arrival.get("request_id")
+        if not isinstance(rid, str) or not rid.strip() or rid in seen:
+            raise ValueError("request_id 必须为唯一的非空白字符串")
+        _validate_nonnegative(arrival.get("arrival_time_ms"), "arrival_time_ms")
+        seen.add(rid)
+    return arrivals
 
 
 Phase = Literal["prefill", "decode"]
@@ -49,7 +80,7 @@ class LayerComputeTask(_ComputeFields):
 class OperationComputeTask(_ComputeFields):
     task_type: Literal["operation_compute"]
     layer_id: int
-    operation: Literal["attention", "mlp"]
+    operation: Literal["attention", "mlp", "reduce"]
     tp_size: int
     rank: int
 
@@ -66,24 +97,9 @@ class TransferTask(TypedDict):
     data_size: int
 
 
-class CollectiveTask(TypedDict):
-    """participants 按 Rank 排列。data_size 为单个逻辑张量的字节数。"""
-
-    task_id: str
-    request_id: str
-    task_type: Literal["collective"]
-    phase: Phase
-    decode_step: int
-    collective_type: Literal["all_reduce", "broadcast"]
-    participants: list[int]
-    root: int | None
-    data_size: int
-    layer_id: int | None
-
-
 Strategy = Literal["local", "pd", "pp", "tp", "hybrid"]
 ComputeTask = LayerComputeTask | OperationComputeTask
-Task = ComputeTask | TransferTask | CollectiveTask
+Task = ComputeTask | TransferTask
 
 
 class Plan(TypedDict):
@@ -138,25 +154,61 @@ def assemble_plan(strategy: Strategy, request: Request, *parts) -> Plan:
     return Plan(request_id=request_id, strategy=strategy, tasks=tasks, depends_on=depends_on)
 
 
-def plan_pd_request(request, prefill_node, decode_node, model_info=None):
-    """在不同节点安排 Prefill 和 Decode，通过 KV 交接衔接两个阶段。"""
-    return _plan_request(request, prefill_node, decode_node, model_info, pd_separated=True)
+def plan_pd_request(request, prefill_node, decode_node, model_info=None, *,
+                    transfer_path=None, active_links=None):
+    """生成 PD 计划；指定 P→D 路径时将 KV 交接展开为逐跳任务。"""
+    plan = _plan_request(request, prefill_node, decode_node, model_info, pd_separated=True)
+    if transfer_path is None:
+        return plan
+    if not isinstance(transfer_path, (list, tuple)) or not transfer_path:
+        raise ValueError("transfer_path 必须为非空节点序列")
+    for node in transfer_path:
+        _validate_sat_id(node, "transfer_path 节点")
+    if transfer_path[0] != prefill_node or transfer_path[-1] != decode_node:
+        raise ValueError("transfer_path 必须从 Prefill 节点到 Decode 节点")
+    if len(set(transfer_path)) != len(transfer_path):
+        raise ValueError("transfer_path 不允许重复节点")
+    if not isinstance(active_links, dict):
+        raise ValueError("指定 transfer_path 时必须提供 active_links 快照字典")
+
+    deps = plan["depends_on"]
+    if "request_transfer" in deps:
+        # 旧接口允许来源与 P 不同；给定的路由仅描述 P→D。
+        edge = tuple(sorted((request["source_sat_id"], prefill_node)))
+        if edge not in active_links:
+            raise ValueError("请求来源与 Prefill 节点之间缺少有效链路")
+    if "kv_transfer" not in deps:
+        _validate_path_edges(transfer_path, active_links)
+        return plan
+
+    tasks = plan["tasks"]
+    index = next(i for i, task in enumerate(tasks) if task["task_id"] == "kv_transfer")
+    chain = _build_transfer_chain(
+        request_id=plan["request_id"], task_id_prefix="kv_transfer", phase="prefill",
+        decode_step=0, data_type="kv", data_size=tasks[index]["data_size"],
+        path=transfer_path, active_links=active_links, predecessors=deps.pop("kv_transfer"),
+    )
+    tasks[index:index + 1] = chain["tasks"]
+    deps.update(chain["depends_on"])
+    deps["decode_step_1"] = [chain["completion_task_id"]]
+    plan["depends_on"] = {task["task_id"]: deps[task["task_id"]] for task in tasks}
+    return plan
 
 
-def _pd_sat_id(value, field):
+def _validate_sat_id(value, field):
     if type(value) is not int or value < 0:
         raise ValueError(f"{field} 必须是非负整数卫星编号")
     return value
 
 
-def _pd_nonnegative(value, field):
+def _validate_nonnegative(value, field):
     if (type(value) not in (int, float) or value < 0
             or (type(value) is float and not isfinite(value))):
         raise ValueError(f"{field} 必须是有限非负数")
 
 
 @lru_cache(maxsize=1)
-def _pd_trace_events(path, mtime_ns, size):
+def _load_link_events(path, mtime_ns, size):
     """按路径、修改时间和文件大小缓存最近读取的一份已校验事件。"""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -180,24 +232,24 @@ def _pd_trace_events(path, mtime_ns, size):
     ordered = []
     for row in events.sort_by([("time_s", "ascending")]).to_pylist():
         time_s, delay = row["time_s"], row["delay_ms"]
-        _pd_nonnegative(time_s, "time_s")
-        i = _pd_sat_id(row["sat_i"], "sat_i")
-        j = _pd_sat_id(row["sat_j"], "sat_j")
+        _validate_nonnegative(time_s, "time_s")
+        i = _validate_sat_id(row["sat_i"], "sat_i")
+        j = _validate_sat_id(row["sat_j"], "sat_j")
         if i == j:
             raise ValueError("链路端点不能相同")
         if delay is not None:
-            _pd_nonnegative(delay, "delay_ms")
+            _validate_nonnegative(delay, "delay_ms")
         pair = (min(i, j), max(i, j))
         ordered.append((time_s, pair, delay))
     return tuple(ordered)
 
 
-def _pd_trace_snapshot(path, decision_time_s):
+def _replay_topology_snapshot(path, decision_time_s):
     """独立回放至指定时刻。现有 trace 只在建链时记录传播时延。"""
     path = Path(path).resolve()
     stat = path.stat()
     active_links = {}
-    for time_s, pair, delay in _pd_trace_events(path, stat.st_mtime_ns, stat.st_size):
+    for time_s, pair, delay in _load_link_events(path, stat.st_mtime_ns, stat.st_size):
         if time_s > decision_time_s:
             break
         if delay is None:
@@ -207,31 +259,66 @@ def _pd_trace_snapshot(path, decision_time_s):
     return active_links
 
 
-def _pd_snapshot_items(active_links):
+# 早期 PD 回放入口沿用同一实现和事件缓存。
+_pd_trace_events = _load_link_events
+_pd_trace_snapshot = _replay_topology_snapshot
+
+
+def get_topology_snapshot(link_events_path, decision_time_s) -> dict[tuple[int, int], float]:
+    """在离线 trace 的有效区间内，回放至指定仿真秒数（含该时刻事件）。"""
+    import yaml
+
+    _validate_nonnegative(decision_time_s, "decision_time_s")
+    path = Path(link_events_path)
+    manifest = yaml.safe_load(path.with_name("manifest.yaml").read_text(encoding="utf-8"))
+    duration = manifest.get("duration_s") if isinstance(manifest, dict) else None
+    _validate_nonnegative(duration, "manifest.duration_s")
+    if decision_time_s >= duration:
+        raise ValueError("decision_time_s 必须位于 [0, duration_s)")
+    return _replay_topology_snapshot(path, decision_time_s)
+
+
+def build_planning_context(request: Request, decision_time_s: float, link_events_path,
+                           model_info: dict | None = None) -> PlanningContext:
+    """组合一个完整请求、指定时刻的有效链路及调用方的模型配置。"""
+    _request_lengths(request, allow_legacy=False)
+    if "source_sat_id" in request:
+        _validate_sat_id(request["source_sat_id"], "source_sat_id")
+    if model_info is not None and not isinstance(model_info, dict):
+        raise ValueError("model_info 必须为字典或 None")
+    return PlanningContext(request=request, decision_time_s=decision_time_s,
+                           active_links=get_topology_snapshot(link_events_path, decision_time_s),
+                           model_info=model_info)
+
+
+def _iter_validated_active_links(active_links):
     if not isinstance(active_links, dict):
         raise ValueError("active_links 必须是链路快照字典")
     for pair, delay in active_links.items():
         if (not isinstance(pair, tuple) or len(pair) != 2
                 or any(type(node) is not int for node in pair) or not 0 <= pair[0] < pair[1]):
             raise ValueError("active_links 端点必须是严格升序的非负整数对")
-        _pd_nonnegative(delay, "active_links 传播时延")
+        _validate_nonnegative(delay, "active_links 传播时延")
         yield pair, delay
 
 
-def plan_pd_request_at(request, prefill_candidates, decode_candidates, *,
-                       decision_time_s: float, model_info=None, link_events_path=None,
+def plan_pd_request_at(request, *, decision_time_s: float, candidate_hops,
+                       selection_policy="min_transfer_delay", bandwidth_bps=None, model_info=None, link_events_path=None,
                        topology_provider: Callable[[float], dict[tuple[int, int], float]] | None = None):
     """用指定仿真秒数的 Provider 或 Parquet 快照，从请求来源选点并规划。"""
-    _pd_nonnegative(decision_time_s, "decision_time_s")
+    _validate_nonnegative(decision_time_s, "decision_time_s")
     if (link_events_path is None) == (topology_provider is None):
         raise ValueError("必须且只能提供 link_events_path 和 topology_provider 中的一项")
     if topology_provider is None:
-        active_links = _pd_trace_snapshot(link_events_path, decision_time_s)
+        active_links = get_topology_snapshot(link_events_path, decision_time_s)
     else:
-        active_links = dict(_pd_snapshot_items(topology_provider(decision_time_s)))
-    source = _pd_sat_id(request.get("source_sat_id"), "source_sat_id")
-    nodes = select_pd_nodes(prefill_candidates, decode_candidates, active_links, source_sat_id=source)
-    return None if nodes is None else plan_pd_request(request, *nodes, model_info=model_info)
+        active_links = dict(_iter_validated_active_links(topology_provider(decision_time_s)))
+    route = _select_pd_route(request, active_links, candidate_hops=candidate_hops,
+                             selection_policy=selection_policy, bandwidth_bps=bandwidth_bps, model_info=model_info)
+    if route is None:
+        return None
+    return plan_pd_request(request, route["prefill_node"], route["decode_node"], model_info,
+                           transfer_path=route["path"], active_links=active_links)
 
 
 def plan_local_request(request, node_id, model_info=None):
@@ -239,14 +326,14 @@ def plan_local_request(request, node_id, model_info=None):
     return _plan_request(request, node_id, node_id, model_info, pd_separated=False)
 
 
-def _request_lengths(request):
+def _request_lengths(request, *, allow_legacy=True):
     """校验统一 Request 或原有的 input_ids/output_tokens 请求字典。"""
     if not isinstance(request, dict):
         raise ValueError("request 必须是字典")
     request_id = request.get("request_id")
     if not isinstance(request_id, str) or not request_id.strip():
         raise ValueError("request_id 必须是非空字符串")
-    if "input_ids" in request or "output_tokens" in request:
+    if allow_legacy and ("input_ids" in request or "output_tokens" in request):
         input_ids = request.get("input_ids")
         if not isinstance(input_ids, (list, tuple)) or not input_ids:
             raise ValueError("input_ids 必须是非空 token 序列")
@@ -257,8 +344,7 @@ def _request_lengths(request):
     else:
         if not Request.__required_keys__.issubset(request):
             raise ValueError("统一 Request 缺少必需字段")
-        if type(request["arrival_time"]) not in (int, float):
-            raise ValueError("arrival_time 必须是数值")
+        _validate_nonnegative(request["arrival_time"], "arrival_time")
         input_length = request["input_length"]
         if type(input_length) is not int or input_length < 1:
             raise ValueError("input_length 必须是正整数")
@@ -286,7 +372,7 @@ def _plan_request(request, prefill_node, decode_node, model_info, *, pd_separate
     )]
     depends_on = {"prefill": []}
     if pd_separated and "source_sat_id" in request:
-        source = _pd_sat_id(request["source_sat_id"], "source_sat_id")
+        source = _validate_sat_id(request["source_sat_id"], "source_sat_id")
         if source != prefill_node:
             tasks.insert(0, TransferTask(
                 task_id="request_transfer", request_id=request_id, task_type="transfer",
@@ -318,58 +404,175 @@ def _plan_request(request, prefill_node, decode_node, model_info, *, pd_separate
     return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
 
 
-def _pd_distances(graph, start):
-    """Dijkstra 单源最短传播时延（ms）。"""
+def _dijkstra_distances(graph, start, *, target=None, predecessors=None):
+    """Dijkstra 单源最短耗时（ms），可在目标出堆时结束并记录路径前驱。"""
     distances = {start: 0}
     queue = [(0, start)]
     while queue:
         cost, node = heappop(queue)
         if cost != distances[node]:
             continue
+        if node == target:
+            break
         for neighbor, delay in graph.get(node, ()):
             total = cost + delay
             if neighbor not in distances or total < distances[neighbor]:
                 distances[neighbor] = total
+                if predecessors is not None:
+                    predecessors[neighbor] = node
                 heappush(queue, (total, neighbor))
     return distances
 
 
-def select_pd_nodes(prefill_candidates, decode_candidates, active_links, source_sat_id=None):
-    """有来源时最小化两段最短路之和；省略来源时沿用原直连规则。"""
-    if source_sat_id is not None:
-        source = _pd_sat_id(source_sat_id, "source_sat_id")
-        graph = {}
-        for (i, j), delay in _pd_snapshot_items(active_links):
-            graph.setdefault(i, []).append((j, delay))
-            graph.setdefault(j, []).append((i, delay))
-        prefill_ids = {_pd_sat_id(node, "prefill_candidate") for node in prefill_candidates}
-        decode_ids = {_pd_sat_id(node, "decode_candidate") for node in decode_candidates}
-        from_source = _pd_distances(graph, source)
-        best = None
-        for prefill in prefill_ids.intersection(from_source):
-            distances = from_source if prefill == source else _pd_distances(graph, prefill)
-            for decode in decode_ids:
-                if decode == prefill or decode not in distances:
-                    continue
-                candidate = (from_source[prefill] + distances[decode], prefill, decode)
-                if best is None or candidate < best:
-                    best = candidate
-        return None if best is None else best[1:]
+def _validate_data_size(data_size):
+    if type(data_size) is not int or data_size < 0:
+        raise ValueError("data_size 必须为非负整数字节数")
 
-    best = None
-    for prefill_node in prefill_candidates:
-        for decode_node in decode_candidates:
-            if prefill_node == decode_node:
-                continue
-            link = tuple(sorted((prefill_node, decode_node)))
-            if link not in active_links:
-                continue
-            # 先比较传播时延（ms），再按 Prefill、Decode 编号打破平局。
-            candidate = (active_links[link], prefill_node, decode_node)
-            if best is None or candidate < best:
-                best = candidate
 
-    return None if best is None else best[1:]
+def _validate_bandwidth(bandwidth_bps):
+    _validate_nonnegative(bandwidth_bps, "bandwidth_bps")
+    if bandwidth_bps == 0:
+        raise ValueError("bandwidth_bps 必须为正数")
+
+
+def _minimum_transfer_path(active_links, src, dst, data_size, bandwidth_bps):
+    """返回统一带宽下最短发送时延（不含传播时延）及完整路径；不可达时返回 None。
+
+    等代价节点按卫星编号出堆，等代价路径保留最先找到的前驱。
+    """
+    _validate_sat_id(src, "src")
+    _validate_sat_id(dst, "dst")
+    _validate_data_size(data_size)
+    _validate_bandwidth(bandwidth_bps)
+
+    # 按输入的十进制值比较路径，避免浮点累加打破等代价平局。
+    send_ms = 8000 * data_size / Fraction(str(bandwidth_bps))
+    graph = {}
+    for (a, b), _ in _iter_validated_active_links(active_links):
+        graph.setdefault(a, []).append((b, send_ms))
+        graph.setdefault(b, []).append((a, send_ms))
+    parents = {}
+    distances = _dijkstra_distances(graph, src, target=dst, predecessors=parents)
+    if dst not in distances:
+        return None
+    path = [dst]
+    while path[-1] != src:
+        path.append(parents[path[-1]])
+    path.reverse()
+    try:
+        estimated_ms = float(distances[dst])
+    except OverflowError as exc:
+        raise ValueError("预计传输耗时超出有限毫秒范围") from exc
+    return {"path": path, "estimated_time_ms": estimated_ms}
+
+
+def _validate_path_edges(path, active_links):
+    edges = {pair for pair, _ in _iter_validated_active_links(active_links)}
+    for src, dst in zip(path, path[1:]):
+        if (min(src, dst), max(src, dst)) not in edges:
+            raise ValueError(f"路径中的 {src} → {dst} 不是快照中的有效链路")
+
+
+def _build_transfer_chain(*, request_id, task_id_prefix, phase, decode_step, data_type,
+                          data_size, path, active_links, predecessors):
+    """将给定路径展开为单跳任务，返回逐跳依赖和末跳 ID。"""
+    for field, value in (("request_id", request_id), ("task_id_prefix", task_id_prefix)):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} 必须为非空字符串")
+    if phase not in ("prefill", "decode") or data_type not in ("kv", "activation", "token"):
+        raise ValueError("无效的传输 phase 或 data_type")
+    if type(decode_step) is not int or decode_step < 0:
+        raise ValueError("decode_step 必须为非负整数")
+    _validate_data_size(data_size)
+    if not isinstance(path, (list, tuple)) or not path:
+        raise ValueError("path 必须为非空节点序列")
+    for node in path:
+        _validate_sat_id(node, "path 节点")
+    if (not isinstance(predecessors, (list, tuple))
+            or any(not isinstance(p, str) or not p.strip() for p in predecessors)
+            or len(set(predecessors)) != len(predecessors)):
+        raise ValueError("前驱必须为互异的非空任务 ID 序列")
+
+    _validate_path_edges(path, active_links)
+    tasks: list[TransferTask] = []
+    depends_on = {}
+    last_id = None
+    for hop, (src, dst) in enumerate(zip(path, path[1:]), start=1):
+        task_id = task_id_prefix if len(path) == 2 else f"{task_id_prefix}_hop_{hop}"
+        if task_id in predecessors:
+            raise ValueError(f"传输任务 ID 与前驱 ID 冲突：{task_id}")
+        tasks.append(TransferTask(task_id=task_id, request_id=request_id, task_type="transfer",
+                                  phase=phase, decode_step=decode_step, data_type=data_type,
+                                  src=src, dst=dst, data_size=data_size))
+        depends_on[task_id] = list(predecessors) if last_id is None else [last_id]
+        last_id = task_id
+    return {"tasks": tasks, "depends_on": depends_on, "completion_task_id": last_id}
+
+
+def _bfs_decode_candidates(prefill_node, active_links, candidate_hops):
+    """从唯一的 Prefill 节点逐层扩展，返回跳数范围内的有序 Decode 候选。"""
+    _validate_sat_id(prefill_node, "prefill_node")
+    if type(candidate_hops) is not int or candidate_hops < 1:
+        raise ValueError("candidate_hops 必须为正整数")
+    neighbors = {}
+    for (a, b), _ in _iter_validated_active_links(active_links):
+        neighbors.setdefault(a, []).append(b)
+        neighbors.setdefault(b, []).append(a)
+
+    visited = {prefill_node}
+    frontier = {prefill_node}
+    for _ in range(candidate_hops):
+        frontier = {node for parent in frontier for node in neighbors.get(parent, ())
+                    if node not in visited}
+        if not frontier:
+            break
+        visited.update(frontier)
+    return sorted(visited - {prefill_node})
+
+
+def select_pd_nodes(request, active_links, *, candidate_hops, selection_policy="min_transfer_delay",
+                    bandwidth_bps=None, model_info=None):
+    """返回所选的 (Prefill, Decode) 节点对，或 None。"""
+    route = _select_pd_route(request, active_links, candidate_hops=candidate_hops,
+                             selection_policy=selection_policy, bandwidth_bps=bandwidth_bps, model_info=model_info)
+    return None if route is None else (route["prefill_node"], route["decode_node"])
+
+
+def _select_pd_route(request, active_links, *, candidate_hops, selection_policy="min_transfer_delay",
+                     bandwidth_bps=None, model_info=None):
+    """保留胜出候选在 KV 发送时延评估时使用的完整路径。"""
+    if not isinstance(request, dict):
+        raise ValueError("request 必须是字典")
+    prefill = _validate_sat_id(request.get("source_sat_id"), "source_sat_id")
+    candidates = _bfs_decode_candidates(prefill, active_links, candidate_hops)
+    if selection_policy == "max_compute":
+        if not candidates:
+            return None
+        # TODO: 等待 Profile 模块提供各候选节点的 Decode 性能查询接口。
+        raise NotImplementedError("max_compute 需要 Decode Profile 查询接口")
+    if selection_policy != "min_transfer_delay":
+        raise ValueError(f"未知 selection_policy: {selection_policy!r}")
+    _validate_bandwidth(bandwidth_bps)
+    if not candidates:
+        return None
+
+    layers = model_info.get("num_hidden_layers") if isinstance(model_info, dict) else None
+    if type(layers) is not int or layers < 1:
+        raise ValueError("model_info 必须提供正整数 num_hidden_layers")
+    input_length = request.get("input_length")
+    if type(input_length) is not int or input_length < 1:
+        raise ValueError("input_length 必须为正整数")
+    kv_bytes = _kv_bytes(model_info, layers, input_length)
+    best_score = None
+    best_route = None
+    for decode in candidates:
+        route = _minimum_transfer_path(active_links, prefill, decode, kv_bytes, bandwidth_bps)
+        if route is not None:
+            score = (route["estimated_time_ms"], decode)
+            if best_score is None or score < best_score:
+                best_score = score
+                best_route = {"prefill_node": prefill, "decode_node": decode, **route}
+    return best_route
 
 
 def _kv_bytes(model_info, layers, tokens):
@@ -562,14 +765,43 @@ def _pp_direct_edges(active_links):
     return edges
 
 
+def _pp_components(active_links):
+    """用 BFS 标记无向快照中的连通分量，包括仅转发数据的卫星。"""
+    neighbors = {}
+    for a, b in _pp_direct_edges(active_links):
+        neighbors.setdefault(a, []).append(b)
+        neighbors.setdefault(b, []).append(a)
+    components = {}
+    for root in neighbors:
+        if root in components:
+            continue
+        components[root] = root
+        queue = deque([root])
+        while queue:
+            current = queue.popleft()
+            for node in neighbors[current]:
+                if node not in components:
+                    components[node] = root
+                    queue.append(node)
+    return components
+
+
 def build_pp_stages_for_request(model_info, candidate_nodes, *, request, active_links=None):
-    """在单请求内存预算和指定快照的直连约束下，最小化最大 Stage 计算时延。
+    """在单请求内存预算和指定快照的可达性约束下，最小化最大 Stage 计算时延。
 
     缺失快照属于输入错误；空快照只允许单 Stage。返回与 build_pp_stages 相同的层划分。
     """
-    edges = _pp_direct_edges(active_links)
+    components = _pp_components(active_links)
     weights, nodes, costs = _pp_inputs(model_info, candidate_nodes)
     _, _, output_length = _request_lengths(request)
+    source = request.get("source_sat_id")
+    if "source_sat_id" in request:
+        _validate_sat_id(source, "source_sat_id")
+
+    def reachable(a, b):
+        # 未出现在任何链路中的卫星自成一个分量。
+        return components.get(a, a) == components.get(b, b)
+
     if not nodes:
         pp_stage_kv_bytes(model_info, request, {"start_layer": 0, "end_layer": 1})
         raise RuntimeError("没有候选卫星")
@@ -598,11 +830,12 @@ def build_pp_stages_for_request(model_info, candidate_nodes, *, request, active_
             mask, first, last = key
             for index, (sat, _, device) in enumerate(nodes):
                 bit = 1 << index
-                if mask & bit or (mask and (min(last, sat), max(last, sat)) not in edges):
+                previous_sat = last if mask else source
+                if mask & bit or (previous_sat is not None and not reachable(previous_sat, sat)):
                     continue
                 end_limit = last_feasible_end(start, sat)
-                if mask and output_length > 1 and (min(sat, first), max(sat, first)) not in edges:
-                    # 缺返回边时仍可作为中间 Stage。
+                if mask and output_length > 1 and not reachable(sat, first):
+                    # 末段需要能将 token 送回首段。
                     end_limit = min(end_limit, count - 1)
                 next_key = (mask | bit, first if mask else sat, sat)
                 prefix = costs[device]
@@ -613,7 +846,7 @@ def build_pp_stages_for_request(model_info, candidate_nodes, *, request, active_
                         states[end][next_key] = (score, start, key)
 
     if not states[count]:
-        raise RuntimeError("内存和直连链路约束下无法形成完整连续划分")
+        raise RuntimeError("内存和拓扑可达性约束下无法形成完整连续划分")
     key = min(states[count], key=lambda k: (states[count][k][0], k[0].bit_count(), k))
     stages = []
     end = count
@@ -626,7 +859,7 @@ def build_pp_stages_for_request(model_info, candidate_nodes, *, request, active_
     return stages
 
 
-def _validate_pp_stages(stages):
+def _validate_pp_stages(stages, model_info=None):
     if not isinstance(stages, (list, tuple)) or not stages:
         raise ValueError("stages 必须是非空的 Stage 序列")
 
@@ -646,6 +879,12 @@ def _validate_pp_stages(stages):
             raise ValueError("Stage 必须从第 0 层开始按顺序覆盖连续非空层区间")
         used_nodes.add(node)
         covered = end
+    if isinstance(model_info, dict) and "num_hidden_layers" in model_info:
+        layers = model_info["num_hidden_layers"]
+        if type(layers) is not int or layers <= 0:
+            raise ValueError("num_hidden_layers 必须是正整数")
+        if covered != layers:
+            raise ValueError(f"Stage 覆盖 [0, {covered})，模型要求完整覆盖 [0, {layers})")
 
 
 def _pp_activation_bytes(model_info, num_tokens):
@@ -661,88 +900,125 @@ def _pp_activation_bytes(model_info, num_tokens):
     return num_tokens * hidden_size * _FLOAT_ELEMENT_BYTES[dtype]
 
 
-def plan_pp_prefill(request, stages, model_info=None):
-    """按 build_pp_stages 的完整划分生成单请求的 Prefill 任务链。
+def _append_pp_transfer(tasks, depends_on, *, request_id, task_id, phase, step, data_type,
+                        src, dst, data_size, predecessor, active_links, bandwidth_bps):
+    """追加一次跨节点传输，返回接收方应依赖的末跳 ID。"""
+    predecessors = [] if predecessor is None else [predecessor]
+    if active_links is None:
+        if bandwidth_bps is not None or (phase == "prefill" and data_type == "token"):
+            raise ValueError(f"{src} → {dst} 的路径规划需要 active_links")
+        # 兼容旧调用的段间直传任务及其 ID。
+        tasks.append(TransferTask(
+            task_id=task_id, request_id=request_id, task_type="transfer", phase=phase,
+            decode_step=step, data_type=data_type, src=src, dst=dst, data_size=data_size,
+        ))
+        depends_on[task_id] = predecessors
+        return task_id
 
-    层区间为 [start_layer, end_layer)，最终边界由划分器对照模型校验。
-    depends_on 记录直接前驱，末个计算任务完成即代表 Prefill 完成。
-    """
+    route = _minimum_transfer_path(active_links, src, dst, data_size, bandwidth_bps)
+    if route is None:
+        raise ValueError(f"当前 active_links 中不存在 {src} → {dst} 的传输路径")
+    chain = _build_transfer_chain(
+        request_id=request_id, task_id_prefix=task_id, phase=phase, decode_step=step,
+        data_type=data_type, data_size=data_size, path=route["path"],
+        active_links=active_links, predecessors=predecessors,
+    )
+    tasks.extend(chain["tasks"])
+    depends_on.update(chain["depends_on"])
+    return chain["completion_task_id"]
+
+
+def plan_pp_prefill(request, stages, model_info=None, *, active_links=None, bandwidth_bps=None):
+    """生成 Prompt 输入、各段 Prefill 及段间 Activation 的依赖链。"""
     request_id, input_length, _ = _request_lengths(request)
-    _validate_pp_stages(stages)
+    _validate_pp_stages(stages, model_info)
     activation_bytes = _pp_activation_bytes(model_info, input_length) if len(stages) > 1 else 0
     tasks: list[LayerComputeTask | TransferTask] = []
     depends_on: dict[str, list[str]] = {}
+    predecessor = None
+    first = stages[0]["node_id"]
+    if "source_sat_id" in request:
+        source = _validate_sat_id(request["source_sat_id"], "source_sat_id")
+        if source != first:
+            predecessor = _append_pp_transfer(
+                tasks, depends_on, request_id=request_id, task_id=f"{request_id}:request_transfer",
+                phase="prefill", step=0, data_type="token", src=source, dst=first,
+                data_size=input_length * _TOKEN_ID_BYTES, predecessor=None,
+                active_links=active_links, bandwidth_bps=bandwidth_bps,
+            )
     for index, stage in enumerate(stages):
         node = stage["node_id"]
         prefill_id = f"{request_id}:prefill_{index}"
-        predecessors = []
         if index > 0:
             transfer_id = f"{request_id}:activation_transfer_{index - 1}_{index}"
-            depends_on[transfer_id] = [tasks[-1]["task_id"]]
-            tasks.append(TransferTask(
-                task_id=transfer_id, request_id=request_id, task_type="transfer",
-                phase="prefill", decode_step=0, data_type="activation",
+            predecessor = _append_pp_transfer(
+                tasks, depends_on, request_id=request_id, task_id=transfer_id,
+                phase="prefill", step=0, data_type="activation", predecessor=predecessor,
                 src=stages[index - 1]["node_id"], dst=node, data_size=activation_bytes,
-            ))
-            predecessors = [transfer_id]
-        depends_on[prefill_id] = predecessors
+                active_links=active_links, bandwidth_bps=bandwidth_bps,
+            )
+        depends_on[prefill_id] = [] if predecessor is None else [predecessor]
         tasks.append(LayerComputeTask(
             task_id=prefill_id, request_id=request_id, task_type="layer_compute", phase="prefill",
             node_id=node, batch_size=1, input_tokens=input_length,
             context_tokens=input_length,
             start_layer=stage["start_layer"], end_layer=stage["end_layer"],
         ))
+        predecessor = prefill_id
     return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
 
 
-def plan_pp_decode(request, stages, model_info=None):
+def plan_pp_decode(request, stages, model_info=None, *, active_links=None, bandwidth_bps=None):
     """生成单请求逐轮经过全部 Stage 的 Decode 计划，直接接续 PP Prefill 末任务。"""
     request_id, input_length, output_length = _request_lengths(request)
-    _validate_pp_stages(stages)
+    _validate_pp_stages(stages, model_info)
     activation_bytes = 0
     if len(stages) > 1 and output_length > 1:
         activation_bytes = _pp_activation_bytes(model_info, 1)
     tasks: list[LayerComputeTask | TransferTask] = []
+    depends_on = {}
+    predecessor = f"{request_id}:prefill_{len(stages) - 1}"
     for step in range(1, output_length):
         prefix = f"{request_id}:decode_step_{step}"
         if len(stages) > 1:
-            tasks.append(TransferTask(
+            predecessor = _append_pp_transfer(
+                tasks, depends_on,
                 task_id=f"{prefix}_token_transfer", request_id=request_id,
-                task_type="transfer",
-                phase="decode", decode_step=step, data_type="token", src=stages[-1]["node_id"],
+                phase="decode", step=step, data_type="token", src=stages[-1]["node_id"],
                 dst=stages[0]["node_id"], data_size=_TOKEN_ID_BYTES,
-            ))
+                predecessor=predecessor, active_links=active_links, bandwidth_bps=bandwidth_bps,
+            )
         for index, stage in enumerate(stages):
             if index > 0:
-                tasks.append(TransferTask(
+                predecessor = _append_pp_transfer(
+                    tasks, depends_on,
                     task_id=f"{prefix}_activation_transfer_{index - 1}_{index}",
-                    request_id=request_id, task_type="transfer",
-                    phase="decode", decode_step=step, data_type="activation",
+                    request_id=request_id, phase="decode", step=step, data_type="activation",
                     src=stages[index - 1]["node_id"], dst=stage["node_id"], data_size=activation_bytes,
-                ))
+                    predecessor=predecessor, active_links=active_links, bandwidth_bps=bandwidth_bps,
+                )
+            compute_id = f"{prefix}_stage_{index}"
+            depends_on[compute_id] = [predecessor]
             tasks.append(LayerComputeTask(
-                task_id=f"{prefix}_stage_{index}", request_id=request_id, task_type="layer_compute", phase="decode",
+                task_id=compute_id, request_id=request_id, task_type="layer_compute", phase="decode",
                 node_id=stage["node_id"], batch_size=1, input_tokens=1,
                 context_tokens=input_length + step - 1,
                 start_layer=stage["start_layer"], end_layer=stage["end_layer"],
             ))
-
-    predecessor = f"{request_id}:prefill_{len(stages) - 1}"
-    depends_on = {}
-    for task in tasks:
-        depends_on[task["task_id"]] = [predecessor]
-        predecessor = task["task_id"]
+            predecessor = compute_id
     return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
 
 
-def plan_tp_prefill(request, tp_group, model_info):
-    """在固定 TP Group 中逐层规划单请求 Prefill。"""
-    return _plan_tp(request, tp_group, model_info, decode=False)
+def plan_tp_prefill(request, tp_group, model_info, *, active_links=None, bandwidth_bps=None):
+    """用准入时的快照规划 Prefill。省略 source_sat_id 表示所有 Rank 已有 Prompt。"""
+    return _plan_tp(request, tp_group, model_info, decode=False, active_links=active_links,
+                    bandwidth_bps=bandwidth_bps)
 
 
-def plan_tp_decode(request, tp_group, model_info):
-    """每轮由 Rank 0 广播上一个输出 Token，再执行各层 TP 计算。"""
-    return _plan_tp(request, tp_group, model_info, decode=True)
+def plan_tp_decode(request, tp_group, model_info, *, active_links=None, bandwidth_bps=None):
+    """使用与 Prefill 相同的快照和带宽，由 Rank 0 广播各轮 Decode Token。"""
+    return _plan_tp(request, tp_group, model_info, decode=True, active_links=active_links,
+                    bandwidth_bps=bandwidth_bps)
 
 
 def _tp_ranks(tp_group):
@@ -755,20 +1031,21 @@ def _tp_ranks(tp_group):
     return ranks
 
 
-def _tp_group_connected(ranks, edges):
-    neighbors = {sat: [] for sat in ranks}
-    for a, b in edges:
-        if a in neighbors and b in neighbors:
-            neighbors[a].append(b)
-            neighbors[b].append(a)
-    reached = {ranks[0]}
-    pending = [ranks[0]]
-    while pending:
-        for sat in neighbors[pending.pop()]:
-            if sat not in reached:
-                reached.add(sat)
-                pending.append(sat)
-    return len(reached) == len(ranks)
+def _tp_bfs_parents(active_links, root):
+    """在完整无向快照上记录 BFS 父节点，保留发现顺序供广播使用。"""
+    neighbors = {}
+    for (a, b), _ in _iter_validated_active_links(active_links):
+        neighbors.setdefault(a, []).append(b)
+        neighbors.setdefault(b, []).append(a)
+    parents = {root: None}
+    queue = deque([root])
+    while queue:
+        node = queue.popleft()
+        for child in sorted(neighbors.get(node, ())):
+            if child not in parents:
+                parents[child] = node
+                queue.append(child)
+    return parents
 
 
 def _tp_tensor_layout(model):
@@ -927,9 +1204,10 @@ def _tp_split_reasons(model_info, size):
 
 
 def assess_tp_group(request, tp_group, model_info, node_resources, *, active_links=None):
-    """检查固定 TP Group 的均匀切分、逐 Rank 内存预算及组内快照连通性。"""
+    """检查固定 TP Group 的均匀切分、逐 Rank 内存预算及全网可达性。"""
     ranks = _tp_ranks(tp_group)
-    connected = _tp_group_connected(ranks, _pp_direct_edges(active_links))
+    reachable = _tp_bfs_parents(active_links, ranks[0])
+    connected = all(node in reachable for node in ranks)
     _validate_tp_dimensions(model_info)
     full_kv = pp_stage_kv_bytes(model_info, request, {
         "start_layer": 0, "end_layer": model_info["num_hidden_layers"],
@@ -956,7 +1234,11 @@ def assess_tp_group(request, tp_group, model_info, node_resources, *, active_lin
                             "kv_bytes": kv_bytes, "weight_fits": weight_fits,
                             "total_fits": total_fits, **parts})
     if not connected:
-        reasons.append("指定快照中的 TP Group 诱导子图不连通")
+        reasons.append("指定快照中存在 Rank 无法通过卫星网络到达 Rank 0")
+    if "source_sat_id" in request:
+        source = _validate_sat_id(request["source_sat_id"], "source_sat_id")
+        if source not in reachable:
+            reasons.append(f"Prompt 来源卫星 {source} 无法到达 Rank 0")
     return {"feasible": not reasons, "reasons": reasons, "participants": ranks,
             "connected": connected, "ranks": reports}
 
@@ -1021,31 +1303,36 @@ def _hybrid_weight_bytes(model_info, stages):
 def assess_hybrid_deployment(request, stages, model_info, node_resources, *, active_links=None):
     """核对固定 PP 层区间与 TP Group 的权重驻留、单请求峰值 KV 和当前链路快照。"""
     _, _, output_length = _request_lengths(request)
-    edges = _pp_direct_edges(active_links)
     _validate_tp_dimensions(model_info)
     stages = _hybrid_stages(stages, model_info["num_hidden_layers"])
     _validate_node_budgets([sat for stage in stages for sat in stage["tp_group"]], node_resources)
     reasons = []
+    roots = [stage["tp_group"][0] for stage in stages]
+    reachable = {root: _tp_bfs_parents(active_links, root) for root in roots}
     for stage in stages:
         group = stage["tp_group"]
         split_reasons = _tp_split_reasons(model_info, len(group))
         stage["split_valid"] = not split_reasons
-        stage["connected"] = _tp_group_connected(group, edges)
+        stage["connected"] = all(sat in reachable[group[0]] for sat in group)
         stage_id = stage["stage_id"]
         reasons.extend(f"Stage {stage_id}: {reason}" for reason in split_reasons)
         if not stage["connected"]:
-            reasons.append(f"Stage {stage_id} 的组内诱导子图不连通")
+            reasons.append(f"Stage {stage_id} 的根节点无法通过当前拓扑到达所有 Rank")
 
-    roots = [stage["tp_group"][0] for stage in stages]
     pairs = [("activation", src, dst) for src, dst in zip(roots, roots[1:])]
     if len(roots) > 1 and output_length > 1:
         pairs.append(("token", roots[-1], roots[0]))
+    if "source_sat_id" in request:
+        source = _validate_sat_id(request["source_sat_id"], "source_sat_id")
+        if source not in reachable:
+            reachable[source] = _tp_bfs_parents(active_links, source)
+        pairs.extend(("prompt", source, sat) for sat in stages[0]["tp_group"] if sat != source)
     required_links = []
     for purpose, src, dst in pairs:
-        available = (min(src, dst), max(src, dst)) in edges
+        available = dst in reachable[src]
         required_links.append({"purpose": purpose, "src": src, "dst": dst, "available": available})
         if not available:
-            reasons.append(f"{purpose} 缺少根节点直连边 {src} → {dst}")
+            reasons.append(f"{purpose} 在当前快照中不可达：{src} → {dst}")
 
     weights = _hybrid_weight_bytes(model_info, stages)
     nodes = []
@@ -1072,138 +1359,191 @@ def assess_hybrid_deployment(request, stages, model_info, node_resources, *, act
             "nodes": nodes, "required_links": required_links}
 
 
-def plan_hybrid_prefill(request, stages, model_info):
-    """按固定部署生成 Prefill 任务；每个 Stage 边界由根节点直传并在接收组广播。"""
-    request_id, input_length, _ = _request_lengths(request)
-    activation_bytes = _pp_activation_bytes(model_info, input_length)
-    layers = model_info.get("num_hidden_layers")
-    if type(layers) is not int or layers < 1:
-        raise ValueError("num_hidden_layers 必须是正整数")
-    stages = _hybrid_stages(stages, layers)
+def plan_hybrid_prefill(request, stages, model_info, *, active_links=None, bandwidth_bps=None):
+    """分发 Prompt 并执行各段；无 source_sat_id 时假定首段各 Rank 已有输入。"""
+    return _plan_hybrid(request, stages, model_info, decode=False,
+                        active_links=active_links, bandwidth_bps=bandwidth_bps)
 
-    tasks: list[OperationComputeTask | TransferTask | CollectiveTask] = []
-    depends_on: dict[str, list[str]] = {}
-    predecessors = []
-    for stage in stages:
-        index = stage["stage_id"]
-        group = stage["tp_group"]
-        prefix = f"{request_id}:hybrid_prefill_stage_{index}"
-        if index > 0:
-            sender = stages[index - 1]
-            transfer_id = f"{prefix}_activation_transfer"
-            tasks.append(TransferTask(
-                task_id=transfer_id, request_id=request_id, task_type="transfer",
-                phase="prefill", decode_step=0, data_type="activation",
-                src=sender["tp_group"][0], dst=group[0], data_size=activation_bytes,
-            ))
-            depends_on[transfer_id] = predecessors
-            broadcast_id = f"{prefix}_activation_broadcast"
-            tasks.append(CollectiveTask(
-                task_id=broadcast_id, request_id=request_id, task_type="collective",
-                phase="prefill", decode_step=0,
-                collective_type="broadcast", participants=group.copy(), root=group[0],
-                layer_id=sender["end_layer"] - 1, data_size=activation_bytes,
-            ))
-            depends_on[broadcast_id] = [transfer_id]
-            predecessors = [broadcast_id]
 
-        for layer in range(stage["start_layer"], stage["end_layer"]):
-            for operation in ("attention", "mlp"):
-                block = f"{prefix}_layer_{layer}_{operation}"
-                local_ids = []
-                for rank, sat in enumerate(group):
-                    task_id = f"{block}_rank_{rank}"
-                    tasks.append(OperationComputeTask(
-                        task_id=task_id, request_id=request_id, task_type="operation_compute",
-                        node_id=sat, batch_size=1, input_tokens=input_length,
-                        context_tokens=input_length,
-                        phase="prefill", layer_id=layer, operation=operation,
-                        tp_size=len(group), rank=rank,
-                    ))
-                    depends_on[task_id] = predecessors.copy()
-                    local_ids.append(task_id)
-                reduce_id = f"{block}_all_reduce"
-                tasks.append(CollectiveTask(
-                    task_id=reduce_id, request_id=request_id, task_type="collective",
-                    phase="prefill", decode_step=0,
-                    collective_type="all_reduce", participants=group.copy(), root=None,
-                    layer_id=layer, data_size=activation_bytes,
+def plan_hybrid_decode(request, stages, model_info, *, active_links=None, bandwidth_bps=None):
+    """接续 Prefill 的实际末跳，逐轮回传 Token 并在各段执行 TP。"""
+    return _plan_hybrid(request, stages, model_info, decode=True,
+                        active_links=active_links, bandwidth_bps=bandwidth_bps)
+
+
+def _hybrid_stage_compute(plan, stage, prefix, ready, *, phase, step, input_tokens,
+                          context_tokens, activation_bytes, active_links, bandwidth_bps):
+    group = stage["tp_group"]
+    for layer in range(stage["start_layer"], stage["end_layer"]):
+        for operation in ("attention", "mlp"):
+            block = f"{prefix}_layer_{layer}_{operation}"
+            local_tasks = []
+            for rank, sat in enumerate(group):
+                task_id = f"{block}_rank_{rank}"
+                local_tasks.append(OperationComputeTask(
+                    task_id=task_id, request_id=plan["request_id"], task_type="operation_compute",
+                    phase=phase, node_id=sat, layer_id=layer, operation=operation,
+                    rank=rank, tp_size=len(group), batch_size=1,
+                    input_tokens=input_tokens, context_tokens=context_tokens,
                 ))
-                depends_on[reduce_id] = local_ids
-                predecessors = [reduce_id]
-    return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
+                plan["depends_on"][task_id] = ready[rank]
+            plan["tasks"].extend(local_tasks)
+            ready = _tp_ring(plan, local_tasks, block, activation_bytes, step=step,
+                             active_links=active_links, bandwidth_bps=bandwidth_bps)
+    return [task_id for rank_deps in ready for task_id in rank_deps]
 
 
-def plan_hybrid_decode(request, stages, model_info):
-    """逐轮返回 Token，按全局层顺序执行组内 TP 计算并交接 Stage 激活。"""
+def _plan_hybrid(request, stages, model_info, *, decode, active_links, bandwidth_bps):
     request_id, input_length, output_length = _request_lengths(request)
-    activation_bytes = _pp_activation_bytes(model_info, 1)
+    input_tokens = 1 if decode else input_length
+    activation_bytes = _pp_activation_bytes(model_info, input_tokens)
     layers = model_info.get("num_hidden_layers")
     if type(layers) is not int or layers < 1:
         raise ValueError("num_hidden_layers 必须是正整数")
     stages = _hybrid_stages(stages, layers)
-    last_stage = stages[-1]
-    predecessor = (f"{request_id}:hybrid_prefill_stage_{last_stage['stage_id']}"
-                   f"_layer_{layers - 1}_mlp_all_reduce")
-    tasks: list[OperationComputeTask | TransferTask | CollectiveTask] = []
-    depends_on: dict[str, list[str]] = {}
-    for step in range(1, output_length):
+    plan = {"request_id": request_id, "tasks": [], "depends_on": {}}
+    if decode and output_length == 1:
+        return plan
+
+    _validate_bandwidth(bandwidth_bps)
+    roots = [stage["tp_group"][0] for stage in stages]
+    broadcast_roots = roots.copy()
+    if not decode and "source_sat_id" in request:
+        broadcast_roots[0] = _validate_sat_id(request["source_sat_id"], "source_sat_id")
+    trees = []
+    for stage, root in zip(stages, broadcast_roots):
+        parents = _tp_bfs_parents(active_links, root)
+        if any(sat not in parents for sat in stage["tp_group"]):
+            raise ValueError(f"卫星 {root} 无法到达 Stage {stage['stage_id']} 的全部 Rank")
+        trees.append(parents)
+
+    prefill_prefix = f"{request_id}:hybrid_prefill"
+    predecessors = []
+    if decode:
+        size = len(stages[-1]["tp_group"])
+        block = f"{prefill_prefix}_stage_{len(stages) - 1}_layer_{layers - 1}_mlp"
+        predecessors = [_tp_gather_id(block, size - 2, rank) for rank in range(size)]
+    phase = "decode" if decode else "prefill"
+    for step in (range(1, output_length) if decode else range(1)):
+        step_prefix = f"{request_id}:hybrid_decode_step_{step}" if decode else prefill_prefix
         for index, stage in enumerate(stages):
+            prefix = f"{step_prefix}_stage_{index}"
             group = stage["tp_group"]
-            prefix = f"{request_id}:hybrid_decode_step_{step}_stage_{index}"
-            # 首组接收末组采样的 Token；其余组接收前一组的完整隐藏状态。
-            if index == 0:
-                sender = last_stage
-                payload, size, layer_id = "token", _TOKEN_ID_BYTES, None
+            kind = "activation" if index else "token"
+            nbytes = activation_bytes if index else input_tokens * _TOKEN_ID_BYTES
+            # Stage 0 在 Decode 接收末段 Token，其余 Stage 总是接收上一段的激活。
+            if index > 0 or (decode and len(stages) > 1):
+                src, dst = roots[index - 1], roots[index]
+                route = _minimum_transfer_path(active_links, src, dst, nbytes, bandwidth_bps)
+                if route is None:
+                    raise ValueError(f"{kind} 在当前快照中不可达：{src} → {dst}")
+                received = _tp_transfer(
+                    plan, route["path"], f"{prefix}_{kind}_transfer", predecessors,
+                    active_links=active_links, phase=phase, step=step, kind=kind, nbytes=nbytes,
+                )
+                predecessors = [received]
+            if index > 0 or decode or "source_sat_id" in request:
+                ready = _tp_broadcast(
+                    plan, group, broadcast_roots[index], trees[index], f"{prefix}_{kind}",
+                    predecessors, active_links=active_links, phase=phase, step=step,
+                    nbytes=nbytes, kind=kind,
+                )
+                if kind == "activation":
+                    # 段边界：所有 Rank 收齐隐藏状态后才开始接收段首层。
+                    arrivals = [task_id for rank_deps in ready for task_id in rank_deps]
+                    ready = [arrivals.copy() for _ in group]
             else:
-                sender = stages[index - 1]
-                payload, size, layer_id = "activation", activation_bytes, sender["end_layer"] - 1
-            if len(stages) > 1:
-                transfer_id = f"{prefix}_{payload}_transfer"
-                tasks.append(TransferTask(
-                    task_id=transfer_id, request_id=request_id, task_type="transfer",
-                    phase="decode", decode_step=step, data_type=payload,
-                    src=sender["tp_group"][0], dst=group[0], data_size=size,
-                ))
-                depends_on[transfer_id] = [predecessor]
-                predecessor = transfer_id
-            broadcast_id = f"{prefix}_{payload}_broadcast"
-            tasks.append(CollectiveTask(
-                task_id=broadcast_id, request_id=request_id, task_type="collective",
-                phase="decode", decode_step=step,
-                collective_type="broadcast", participants=group.copy(), root=group[0],
-                layer_id=layer_id, data_size=size,
-            ))
-            depends_on[broadcast_id] = [predecessor]
-            predecessor = broadcast_id
-            for layer in range(stage["start_layer"], stage["end_layer"]):
-                for operation in ("attention", "mlp"):
-                    block = f"{prefix}_layer_{layer}_{operation}"
-                    local_ids = []
-                    for rank, sat in enumerate(group):
-                        task_id = f"{block}_rank_{rank}"
-                        tasks.append(OperationComputeTask(
-                            task_id=task_id, request_id=request_id, task_type="operation_compute",
-                            node_id=sat, batch_size=1, input_tokens=1,
-                            context_tokens=input_length + step - 1,
-                            phase="decode", layer_id=layer, operation=operation,
-                            tp_size=len(group), rank=rank,
-                        ))
-                        depends_on[task_id] = [predecessor]
-                        local_ids.append(task_id)
-                    reduce_id = f"{block}_all_reduce"
-                    tasks.append(CollectiveTask(
-                        task_id=reduce_id, request_id=request_id, task_type="collective",
-                        phase="decode", decode_step=step,
-                        collective_type="all_reduce", participants=group.copy(), root=None,
-                        layer_id=layer, data_size=activation_bytes,
-                    ))
-                    depends_on[reduce_id] = local_ids
-                    predecessor = reduce_id
-    return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
+                ready = [[] for _ in group]
+            predecessors = _hybrid_stage_compute(
+                plan, stage, prefix, ready, phase=phase, step=step, input_tokens=input_tokens,
+                context_tokens=input_length + max(0, step - 1), activation_bytes=activation_bytes,
+                active_links=active_links, bandwidth_bps=bandwidth_bps,
+            )
+    return plan
 
 
-def _plan_tp(request, tp_group, model_info, *, decode):
+def _tp_transfer(plan, path, task_id, predecessors, *, active_links, phase, step, kind, nbytes):
+    chain = _build_transfer_chain(
+        request_id=plan["request_id"], task_id_prefix=task_id, phase=phase, decode_step=step,
+        data_type=kind, data_size=nbytes, path=path, active_links=active_links,
+        predecessors=predecessors,
+    )
+    # 末跳以逻辑接收命名，使独立生成的 Decode 可引用 Prefill 末跳。
+    last = chain["completion_task_id"]
+    deps = chain["depends_on"]
+    if last != task_id:
+        deps[task_id] = deps.pop(last)
+        chain["tasks"][-1]["task_id"] = task_id
+    plan["tasks"].extend(chain["tasks"])
+    plan["depends_on"].update(deps)
+    return task_id
+
+
+def _tp_broadcast(plan, ranks, root, parents, prefix, predecessors, *, active_links,
+                  phase, step, nbytes, kind: Literal["token", "activation"] = "token"):
+    # 取所有目标到根的路径并集；BFS 发现顺序保证先接收、后转发。
+    needed = {root}
+    for node in ranks:
+        while node not in needed:
+            needed.add(node)
+            node = parents[node]
+    ready = {root: predecessors}
+    for node, parent in parents.items():
+        if node == root or node not in needed:
+            continue
+        received = _tp_transfer(
+            plan, [parent, node], f"{prefix}_broadcast_to_{node}", ready[parent],
+            active_links=active_links, phase=phase, step=step, kind=kind, nbytes=nbytes,
+        )
+        ready[node] = [received]
+    return [ready[node] for node in ranks]
+
+
+def _tp_gather_id(block, turn, receiver):
+    return f"{block}_all_gather_{turn}_to_rank_{receiver}"
+
+
+def _tp_ring(plan, local_tasks, block, nbytes, *, active_links, bandwidth_bps, step):
+    """ready[r] 表示 Rank r 上一轮的本地归约或接收已完成。"""
+    size = len(local_tasks)
+    base, extra = divmod(nbytes, size)
+    ready = [task["task_id"] for task in local_tasks]
+    for scatter in (True, False):
+        for turn in range(size - 1):
+            next_ready = [None] * size
+            for rank, sender in enumerate(local_tasks):
+                receiver = (rank + 1) % size
+                local = local_tasks[receiver]
+                if scatter:
+                    chunk = (rank - turn) % size
+                    transfer_id = f"{block}_reduce_scatter_{turn}_to_rank_{receiver}"
+                    predecessors = [ready[rank]]
+                else:
+                    chunk = (rank + 1 - turn) % size
+                    transfer_id = _tp_gather_id(block, turn, receiver)
+                    # 收发双方均进入本轮后发送，末跳同时涵盖接收 Rank 的已有分块。
+                    predecessors = [ready[rank], ready[receiver]]
+                chunk_bytes = base + (chunk < extra)
+                src, dst = sender["node_id"], local["node_id"]
+                route = _minimum_transfer_path(active_links, src, dst, chunk_bytes, bandwidth_bps)
+                if route is None:
+                    raise ValueError(f"Ring 传输 {src} → {dst} 不可达")
+                received = _tp_transfer(
+                    plan, route["path"], transfer_id, predecessors, active_links=active_links,
+                    phase=local["phase"], step=step, kind="activation", nbytes=chunk_bytes,
+                )
+                if scatter:
+                    reduce_id = f"{block}_reduce_{turn}_rank_{receiver}"
+                    plan["tasks"].append(local | {"task_id": reduce_id, "operation": "reduce"})
+                    plan["depends_on"][reduce_id] = [local["task_id"], received]
+                    next_ready[receiver] = reduce_id
+                else:
+                    next_ready[receiver] = received
+            ready = next_ready
+    return [[task_id] for task_id in ready]
+
+
+def _plan_tp(request, tp_group, model_info, *, decode, active_links, bandwidth_bps):
     request_id, input_length, output_length = _request_lengths(request)
     ranks = _tp_ranks(tp_group)
     if not isinstance(model_info, dict):
@@ -1213,50 +1553,47 @@ def _plan_tp(request, tp_group, model_info, *, decode):
         raise ValueError("num_hidden_layers 必须是正整数")
     input_tokens = 1 if decode else input_length
     activation_bytes = _pp_activation_bytes(model_info, input_tokens)
-    tasks: list[OperationComputeTask | CollectiveTask] = []
-    depends_on: dict[str, list[str]] = {}
-    prefill_id = f"{request_id}:tp_prefill"
-    predecessors = [f"{prefill_id}_layer_{layers - 1}_mlp_all_reduce"] if decode else []
-    # step 0 为 Prefill；Decode 从 step 1 开始，消费前一阶段产生的 Token。
-    steps = range(1, output_length) if decode else range(1)
+    plan = {"request_id": request_id, "tasks": [], "depends_on": {}}
+    if decode and output_length == 1:
+        return plan
+
+    root = ranks[0]
+    if not decode and "source_sat_id" in request:
+        root = _validate_sat_id(request["source_sat_id"], "source_sat_id")
+    parents = _tp_bfs_parents(active_links, root)
+    if any(node not in parents for node in ranks):
+        raise ValueError(f"指定快照中卫星 {root} 无法到达所有 TP Rank")
+    _validate_bandwidth(bandwidth_bps)
+
+    prefill_prefix = f"{request_id}:tp_prefill"
+    ready = [[] for _ in ranks]
+    if decode:
+        last_block = f"{prefill_prefix}_layer_{layers - 1}_mlp"
+        ready = [[_tp_gather_id(last_block, len(ranks) - 2, r)] for r in range(len(ranks))]
     phase: Phase = "decode" if decode else "prefill"
-    for step in steps:
-        prefix = prefill_id
-        context_tokens = input_length
-        if step:
-            prefix = f"{request_id}:tp_decode_step_{step}"
-            context_tokens += step - 1
-            broadcast = f"{prefix}_broadcast"
-            tasks.append(CollectiveTask(
-                task_id=broadcast, request_id=request_id, task_type="collective",
-                phase=phase, decode_step=step,
-                collective_type="broadcast", participants=ranks.copy(),
-                data_size=_TOKEN_ID_BYTES, layer_id=None, root=ranks[0],
-            ))
-            depends_on[broadcast] = predecessors
-            predecessors = [broadcast]
+    for step in (range(1, output_length) if decode else range(1)):
+        prefix = f"{request_id}:tp_decode_step_{step}" if decode else prefill_prefix
+        if decode or "source_sat_id" in request:
+            predecessors = [task_id for rank_deps in ready for task_id in rank_deps]
+            ready = _tp_broadcast(
+                plan, ranks, root, parents, prefix, predecessors, active_links=active_links,
+                phase=phase, step=step, nbytes=input_tokens * _TOKEN_ID_BYTES,
+            )
         for layer in range(layers):
             for operation in ("attention", "mlp"):
                 block = f"{prefix}_layer_{layer}_{operation}"
-                local_ids = []
+                local_tasks = []
                 for rank, node in enumerate(ranks):
                     task_id = f"{block}_rank_{rank}"
-                    tasks.append(OperationComputeTask(
+                    local_tasks.append(OperationComputeTask(
                         task_id=task_id, request_id=request_id, task_type="operation_compute",
                         node_id=node, batch_size=1, input_tokens=input_tokens,
-                        context_tokens=context_tokens,
+                        context_tokens=input_length + max(0, step - 1),
                         phase=phase, layer_id=layer, operation=operation,
                         tp_size=len(ranks), rank=rank,
                     ))
-                    depends_on[task_id] = predecessors.copy()
-                    local_ids.append(task_id)
-                reduce_id = f"{block}_all_reduce"
-                tasks.append(CollectiveTask(
-                    task_id=reduce_id, request_id=request_id, task_type="collective",
-                    phase=phase, decode_step=step,
-                    collective_type="all_reduce", participants=ranks.copy(),
-                    data_size=activation_bytes, layer_id=layer, root=None,
-                ))
-                depends_on[reduce_id] = local_ids
-                predecessors = [reduce_id]
-    return {"request_id": request_id, "tasks": tasks, "depends_on": depends_on}
+                    plan["depends_on"][task_id] = ready[rank]
+                plan["tasks"].extend(local_tasks)
+                ready = _tp_ring(plan, local_tasks, block, activation_bytes,
+                                 active_links=active_links, bandwidth_bps=bandwidth_bps, step=step)
+    return plan
